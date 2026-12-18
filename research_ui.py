@@ -14,6 +14,7 @@ import pandas as pd
 
 from study_data import build_study
 from research_metrics import integer, retrieval_stats
+from weekly_plan import delayed_packet
 
 PAGES = ("研究總覽", "學生學習歷程", "不同類別生詞的比較分析", "主動提取練習與延宕記憶分析", "研究資料匯出")
 
@@ -39,13 +40,23 @@ def export_zip(linked, events, tests, tables=None, initial=(), rounds=(), course
         return {"student": pseudonym("student", row["student_code"]), "course": row["course_id"],
                 "version": row["course_version"]}
 
+    cost_fields = ("prior_retrievals","prior_practice_days","prior_errors","prior_error_rate",
+                   "initial_day_retrievals","initial_day_error_rate","prior_average_gap_days",
+                   "prior_observed_session_elapsed_seconds","initial_target_hit","initial_acceptable",
+                   "errors_before_first_correct","retrievals_to_first_correct","retrievals_to_first_target")
     delayed = [identity(r) | {k: r[k] for k in ("word_id", "target_hit", "correct_server", "answer_type",
-                                                           "is_makeup", "delay_days")} |
+                                                           "is_makeup", "delay_days")} | {k:r.get(k) for k in cost_fields} |
+               {"schedule_protocol":r.get("schedule_protocol","legacy"), "scheduled_delay_days":r.get("scheduled_delay_days"),
+                "actual_retention_days": r.get("actual_retention_days"), "lesson_practice_days":r.get("lesson_practice_days"),
+                "intervening_other_course_retrievals":r.get("intervening_other_course_retrievals"),
+                "post_review_retrievals":r.get("post_review_retrievals"),"same_day_exposure_uncertain":r.get("same_day_exposure_uncertain")} |
                {"initial_event": pseudonym("event", r["initial_event"]) if r.get("initial_event") else None,
+                "prior_practice_events":" ".join(pseudonym("event",e) for e in r.get("prior_practice_event_ids",[])),
+                "last_lesson_practice_events":" ".join(pseudonym("event",e) for e in r.get("last_lesson_practice_event_ids",[])),
                 "interim_events": " ".join(pseudonym("event", e) for e in r.get("interim_practice_event_ids", [])),
                 "timing_uncertain_events": " ".join(pseudonym("event", e) for e in r.get("boundary_time_uncertain_event_ids", []))}
                for r in linked]
-    assessments = [identity(r) | {"status": r["status"], "delay_days": r["delay_days"], "missed_regular_window": r.get("missed_regular_window")} for r in tests]
+    assessments = [identity(r) | {"status": r["status"], "delay_days": r["delay_days"], "schedule_protocol":"week4" if r.get("regular_test_date") else "legacy", "missed_regular_window": r.get("missed_regular_window")} for r in tests]
     dated = {}
     for event in events:
         student, day = event["student_code"], event["practice_date"]
@@ -84,18 +95,33 @@ def export_zip(linked, events, tests, tables=None, initial=(), rounds=(), course
             archive.writestr(name+".csv", encode(rows, list(dict.fromkeys(key for row in rows for key in row))))
         shared = ("student", "course", "version")
         archive.writestr("delayed.csv", encode(delayed, (*shared, "word_id", "target_hit", "correct_server",
-                    "answer_type", "is_makeup", "delay_days", "initial_event", "interim_events", "timing_uncertain_events")))
-        archive.writestr("assessments.csv", encode(assessments, (*shared, "status", "delay_days", "missed_regular_window")))
+                    "answer_type", "is_makeup", "delay_days", *cost_fields, "schedule_protocol", "scheduled_delay_days", "actual_retention_days", "lesson_practice_days", "intervening_other_course_retrievals", "post_review_retrievals", "same_day_exposure_uncertain", "initial_event", "prior_practice_events", "last_lesson_practice_events", "interim_events", "timing_uncertain_events")))
+        archive.writestr("assessments.csv", encode(assessments, (*shared, "status", "delay_days", "schedule_protocol", "missed_regular_window")))
         archive.writestr("practice.csv", encode(practice, (*shared, "word_id", "event", "day", "correct_server",
                     "target_hit", "word_attempt", "session", "submission", "stage", "action")))
         archive.writestr("欄位說明.txt", "student、event、session、submission 為此份 ZIP 專用的代碼。\n"
-            "practice.day 從學生在本次查詢最早練習日算起。delay_days 從課程結束日算起。\n"
+            "practice.day 從學生在本次查詢最早練習日算起。delay_days 從進課週週五（新版）或舊版課程結束日算起。actual_retention_days 以該學生該課該詞最後有確認的填空提取日計算；同日事件時間不確定另標。\n"
             "target_hit 為原目標詞判定，correct_server 為後端語境正確性。缺考僅見於 assessments。\n"
             "初期與再次接觸以事件代碼連回 practice。刪除實際答案及絕對時間以降低間接辨識風險。")
     return stream.getvalue()
 
 
 def schedule(store):
+    if st.checkbox("先導研究：第四週全班延宕測驗", value=False):
+        today = datetime.now(ZoneInfo("Asia/Taipei")).date()
+        start_default = today - timedelta(days=today.weekday()+21)
+        with st.form("week4_schedule"):
+            start = st.date_input("原課進課週週一", start_default)
+            test = st.date_input("教師指定第四週測驗日期", today)
+            students = st.text_area("學生代碼（每行一位；可一次安排全班）")
+            course = st.text_input("原課課程 ID")
+            version = st.text_input("全課延宕版本（如 v1-w4）")
+            if st.form_submit_button("安排第四週延宕測驗"):
+                packet = delayed_packet(students.split(), course, version, start, test)
+                store.delayed(packet)
+                st.success(f"已安排 {len(packet['students'])} 位學生；首次正式提交後鎖定。")
+        st.caption("只開放指定日；尚未交卷且原定日未過時可在第四週內改期。缺考由舊有補測功能安排。")
+        return
     with st.form("delayed_schedule"):
         operation = st.selectbox("安排方式", ("assign", "makeup"), format_func=lambda value: {"assign": "首次安排", "makeup": "允許補測"}[value])
         student = st.text_input("安排學生代碼")
@@ -144,7 +170,7 @@ def render(store, settings):
     if data.get("overflow"):
         st.warning("資料不足：單一學生或查詢總量超過上限。請縮小範圍。")
         return
-    st.caption("日期篩選適用於日常明細與開始的課程。延宕依學生與課程篩選，並以授權範圍完整歷程追查初期表現。")
+    st.caption("日期篩選適用於日常明細與開始的課程。新舊延宕設計分列；先導研究建議選擇新課程 ID 篩選。延宕依學生與課程篩選，並以授權範圍完整歷程追查初期表現。")
     links, tables = data["links"],data["tables"]
     if page == PAGES[0]:
         st.subheader("學生 × 課次")
@@ -190,6 +216,8 @@ def render(store, settings):
         st.caption("研究 ZIP 移除原始學生代碼、正式作答文字與絕對時間。課程、生詞和間隔仍應按研究資料管理。")
         references = {event_id for row in links for event_id in row["interim_practice_event_ids"]}
         references.update(event_id for row in links for event_id in row["boundary_time_uncertain_event_ids"])
+        references.update(event_id for row in links for event_id in row.get("prior_practice_event_ids",[]))
+        references.update(event_id for row in links for event_id in row.get("last_lesson_practice_event_ids",[]))
         references.update(row["initial_event"] for row in links if row.get("initial_event"))
         references.update(row["first_correct_event"] for row in links if row.get("first_correct_event"))
         export_ids = references | {row["event_id"] for row in data["events"]}

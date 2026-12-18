@@ -1,5 +1,5 @@
 """Traceable measures based on immutable practice events and delayed submissions."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from math import sqrt
 
 from research_metrics import grouped
@@ -78,7 +78,21 @@ def delayed_links(tests, answers, history):
                 known.append(event["event_id"])
             elif event["practice_date"] == finish:
                 uncertain.append(event["event_id"])
-        practice = [event for event in prior if event["question_type"] == "context_cloze"
+        # For a scheduled pilot, the exposure window is the original lesson's first two weeks.
+        # Keep other-course occurrences and later encounters visible, not silently pooled.
+        scheduled = assessment.get("regular_test_date")
+        planned_end = date.fromisoformat(start) + timedelta(days=7)
+        planned_start = date.fromisoformat(start) - timedelta(days=4)
+        same_course = [e for e in prior if e["course_id"] == answer["course_id"]]
+        def graded(event):
+            return event["question_type"] == "context_cloze" and bool(event.get("submission_id")) and type(event.get("correct_server")) is bool
+        all_lesson_practice = [e for e in same_course if graded(e)]
+        planned_practice = [e for e in all_lesson_practice if planned_start <= date.fromisoformat(e["practice_date"]) <= planned_end]
+        if scheduled:
+            cost_history = planned_practice
+        else:
+            cost_history = prior
+        practice = [event for event in cost_history if event["question_type"] == "context_cloze"
                     and event.get("submission_id") and type(event.get("correct_server")) is bool]
         days = sorted({date.fromisoformat(event["practice_date"]) for event in practice})
         gaps = [(second - first).days for first, second in zip(days, days[1:])]
@@ -88,12 +102,33 @@ def delayed_links(tests, answers, history):
             if raw.isascii() and raw.isdecimal() and len(raw) <= 12:
                 sid = event["session_id"]
                 elapsed_by_session[sid] = max(int(raw), elapsed_by_session.get(sid, 0))
-        initial = first_per_word(prior).get((answer["student_code"], answer["word_id"]), {})
+        lesson_days = sorted({date.fromisoformat(e["practice_date"]) for e in all_lesson_practice})
+        last_practice = lesson_days[-1] if lesson_days else None
+        other_events = [e for e in prior if e["course_id"] != answer["course_id"] and graded(e)
+                        and (last_practice is None or date.fromisoformat(e["practice_date"]) >= last_practice)]
+        post_review = [e for e in all_lesson_practice if date.fromisoformat(e["practice_date"]) > planned_end] if scheduled else []
+        first_day = [e for e in practice if days and e["practice_date"] == days[0].isoformat()]
+        initial = first_per_word(cost_history).get((answer["student_code"], answer["word_id"]), {})
         output.append(answer | initial | {
             "end_date": start, "interim_practice_event_ids": known,
+            "schedule_protocol": "week4" if scheduled else "legacy",
+            "scheduled_delay_days": (date.fromisoformat(scheduled)-date.fromisoformat(start)).days if scheduled else None,
+            "prior_practice_event_ids": [e["event_id"] for e in practice],
+            "last_lesson_practice_event_ids": [e["event_id"] for e in all_lesson_practice if e["practice_date"]==last_practice.isoformat()] if last_practice else [],
+            "last_lesson_practice_date": last_practice.isoformat() if last_practice else None,
+            "actual_retention_days": (date.fromisoformat(finish)-last_practice).days if last_practice else None,
+            "lesson_practice_days": len(lesson_days),
+            "intervening_other_course_retrievals": len({(e["session_id"],e["submission_id"]) for e in other_events}),
+            "post_review_retrievals": len({(e["session_id"],e["submission_id"]) for e in post_review}),
+            "same_day_exposure_uncertain": any(e["practice_date"] == finish and e["event_id"] in uncertain
+                                              for e in indexed[answer["student_code"],answer["word_id"]]),
             "boundary_time_uncertain_event_ids": uncertain,
             "prior_retrievals": len({(event["session_id"], event["submission_id"]) for event in practice}),
             "prior_practice_days": len(days),
+            "prior_errors": sum(not e["correct_server"] for e in practice),
+            "prior_error_rate": sum(not e["correct_server"] for e in practice)/len(practice) if practice else None,
+            "initial_day_retrievals": len(first_day),
+            "initial_day_error_rate": sum(not e["correct_server"] for e in first_day)/len(first_day) if first_day else None,
             "prior_average_gap_days": sum(gaps) / len(gaps) if gaps else None,
             "prior_observed_session_elapsed_seconds": sum(elapsed_by_session.values()) / 1000 if elapsed_by_session else None,
         })
@@ -102,8 +137,8 @@ def delayed_links(tests, answers, history):
 
 def retention_by_category(answers):
     result = []
-    for (category, makeup), rows in grouped(answers, ("category", "is_makeup")).items():
-        result.append({"category": category, "is_makeup": makeup, "answered_items": len(rows),
+    for (category, makeup, protocol), rows in grouped(answers, ("category", "is_makeup", "schedule_protocol")).items():
+        result.append({"category": category, "is_makeup": makeup, "schedule_protocol":protocol or "legacy", "answered_items": len(rows),
                        "target_hits":sum(row["target_hit"] for row in rows),
                        "acceptable_hits":sum(row["correct_server"] for row in rows),
                        "target_retention": sum(row["target_hit"] for row in rows) / len(rows),
@@ -111,11 +146,11 @@ def retention_by_category(answers):
     return result
 
 def associations(rows):
-    measures = ("prior_retrievals", "prior_practice_days", "prior_average_gap_days",
-                "prior_observed_session_elapsed_seconds", "initial_acceptable",
+    measures = ("actual_retention_days", "prior_retrievals", "prior_practice_days", "prior_average_gap_days",
+                "prior_observed_session_elapsed_seconds", "prior_error_rate", "initial_day_error_rate", "initial_acceptable",
                 "errors_before_first_correct", "retrievals_to_first_correct", "retrievals_to_first_target")
     output = []
-    for (makeup,), group in grouped(rows, ("is_makeup",)).items():
+    for (makeup, protocol), group in grouped(rows, ("is_makeup","schedule_protocol")).items():
         for outcome in ("target_hit", "correct_server"):
             for measure in measures:
                 pairs = [(float(row[measure]), float(row[outcome])) for row in group if row.get(measure) is not None]
@@ -124,6 +159,6 @@ def associations(rows):
                 xs, ys = zip(*pairs)
                 dx, dy = [x-sum(xs)/len(xs) for x in xs], [y-sum(ys)/len(ys) for y in ys]
                 scale = sqrt(sum(x*x for x in dx)*sum(y*y for y in dy))
-                output.append({"is_makeup":makeup,"outcome":outcome,"measure":measure,"paired_items":len(pairs),
+                output.append({"is_makeup":makeup,"schedule_protocol":protocol or "legacy","outcome":outcome,"measure":measure,"paired_items":len(pairs),
                     "correlation":sum(x*y for x,y in zip(dx,dy))/scale if len(pairs)>=3 and scale else None})
     return output

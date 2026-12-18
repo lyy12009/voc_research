@@ -1,3 +1,4 @@
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
@@ -15,7 +16,7 @@ class AccountTests(unittest.TestCase):
             parse_students("學號,班,密碼\n00123,一班,fixture-pin\n".encode())
 
     def test_management_denies_teacher_without_operator_role(self):
-        app=AppTest.from_file("account_admin.py")
+        app=AppTest.from_file(str(Path(__file__).resolve().parents[1] / "account_admin.py"))
         app.secrets["teacher"]={"issuer":"https://issuer.test"}
         class Claims(dict):
             is_logged_in=True

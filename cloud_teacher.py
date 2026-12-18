@@ -1,5 +1,7 @@
 """Server-side teacher identity, repository and publication boundary."""
 import json
+import io
+import zipfile
 import re
 from contextlib import ExitStack, closing
 from pathlib import Path
@@ -100,6 +102,9 @@ class TeacherStore:
                 "invalid_invite": "請輸入有效 Google 電子郵件",
                 "revision_conflict": "已有較新的修訂，請重新載入後再編輯",
                 "resource_conflict": "代碼或版本已存在，原有資料保留",
+                "invalid_delayed_date": "日期不符研究排程，或補測日期無效",
+                "invalid_delayed_version": "請先發布該課的全課第四週延宕版本，並核對進課週",
+                "delayed_assignment_conflict": "已有不同、已施測或已過期的安排；原始紀錄保留",
                 "publication_conflict": "此版本已綁定不同內容，請使用新的版本號",
             }
             reason = error.diag.message_primary
@@ -115,6 +120,17 @@ class TeacherStore:
 def read_import(raw, kind):
     if len(raw) > 2_000_000:
         raise ValueError("匯入檔案上限為 2 MB")
+    if raw.startswith(b"PK"):
+        if kind != "book":
+            raise ValueError("教材庫 ZIP 僅能用於原教材匯入")
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                inf = archive.infolist()
+                if len(inf) != 1 or inf[0].filename != "teacher_book.json" or inf[0].file_size > 2_000_000:
+                    raise ValueError("教材庫 ZIP 只允許 teacher_book.json，解壓上限為 2 MB")
+                raw = archive.read(inf[0])
+        except (zipfile.BadZipFile, RuntimeError, OSError):
+            raise ValueError("教材庫 ZIP 無法讀取") from None
     try:
         doc = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeError, ValueError):

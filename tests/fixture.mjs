@@ -2,11 +2,17 @@ import { readFile } from 'node:fs/promises';
 const { PGlite } = await import(process.env.VOCAB_PGLITE_ENTRY || '@electric-sql/pglite');
 const { pgcrypto } = await import(process.env.VOCAB_PGLITE_CRYPTO || '@electric-sql/pglite/contrib/pgcrypto');
 
-export async function fixture(dataDir) {
+export async function fixture(dataDir, fixedDay) {
   const db = new PGlite({dataDir,extensions:{pgcrypto}});
   await db.exec('create role anon; create role authenticated');
-  for (const migration of ['202611250001_vocab', '202611250002_private_cloze', '202611250003_cloud_teacher', '202611250004_research', '202611250005_delayed', '202611250006_study_metadata', '202611250007_accounts']) {
-    await db.exec(await readFile(new URL('../supabase/migrations/'+migration+'.sql', import.meta.url), 'utf8'));
+  for (const migration of ['202611250001_vocab', '202611250002_private_cloze', '202611250003_cloud_teacher', '202611250004_research', '202611250005_delayed', '202611250006_study_metadata', '202611250007_accounts', '202612190008_week4_schedule']) {
+    let sql=await readFile(new URL('../supabase/migrations/'+migration+'.sql', import.meta.url), 'utf8');
+    // Test-only frozen Taiwan calendar; never applied to real migrations.
+    if(fixedDay){
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(fixedDay)) throw Error('invalid fixture date');
+      sql=sql.replaceAll("(statement_timestamp() at time zone 'Asia/Taipei')::date", "date '"+fixedDay+"'");
+    }
+    await db.exec(sql);
   }
   await db.exec("insert into vocab_teacher.identities values ('https://issuer.test','teacher-A',true),('https://issuer.test','teacher-B',true)");
   return db;

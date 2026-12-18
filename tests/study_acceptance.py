@@ -1,3 +1,4 @@
+from pathlib import Path
 """Verify the actual Streamlit widgets and downloads using results read from isolated SQL."""
 from datetime import date
 import csv
@@ -60,7 +61,7 @@ assert any(row["measure"] == "prior_retrievals" and row["paired_items"]>0 for ro
 assert set(row["part_of_speech"] for row in data["tables"]["pos_practice"]) == {"名詞","動詞","形容詞","未標註"}
 assert set(row["類別"] for row in data["tables"]["category_practice"]) == {"教材基本生詞","主題生詞","教師臨時補充生詞"}
 
-app = AppTest.from_file("teacher_app.py",default_timeout=60)
+app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "teacher_app.py"),default_timeout=60)
 app.secrets["teacher"] = {"issuer":"https://issuer.test","dsn":"test","project_url":"https://fixture.supabase.co"}
 with patch("streamlit.user",Claims(iss="https://issuer.test",sub="s")),patch("cloud_teacher.TeacherStore",return_value=store):
     app.run()

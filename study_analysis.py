@@ -17,7 +17,7 @@ def attach_pos(rows, index):
 
 def grouped_scores(rows, field, delayed=False):
     eligible = rows if delayed else answers(rows)
-    fields = (field, "is_makeup") if delayed else (field, "question_type")
+    fields = (field, "is_makeup", "schedule_protocol") if delayed else (field, "question_type")
     result = []
     for group, records in grouped(eligible, fields).items():
         row = dict(zip(fields, group))

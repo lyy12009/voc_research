@@ -1,3 +1,4 @@
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -44,7 +45,7 @@ class MemoryStore:
 
 class TeacherTests(unittest.TestCase):
     def app(self):
-        return AppTest.from_file("teacher_app.py", default_timeout=12)
+        return AppTest.from_file(str(Path(__file__).resolve().parents[1] / "teacher_app.py"), default_timeout=12)
 
     def teacher(self):
         app = self.app()
@@ -55,7 +56,7 @@ class TeacherTests(unittest.TestCase):
         return app
 
     def test_moodle_gift_still_generates_category_and_questions(self):
-        app = AppTest.from_file("app.py", default_timeout=15).run()
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=15).run()
         for box in app.checkbox:
             box.set_value(False)
         app.run()
@@ -79,6 +80,49 @@ class TeacherTests(unittest.TestCase):
             self.assertIn("沒有教師權限", app.error[0].value)
             self.assertFalse(app.tabs)
 
+    def test_actual_teaching_day_bulk_assignment_and_pending_default(self):
+        class Claims(dict):
+            is_logged_in = True
+        store = MemoryStore()
+        store.docs["book","intro"]={"revision":1,"document":[
+            {"冊":"一","課":"一","對話1生詞":["甲","乙","丙"],"對話1":"這裡有甲乙丙。"}]}
+        with patch("streamlit.user",Claims(iss="https://issuer.test",sub="s")), patch("cloud_teacher.TeacherStore",return_value=store):
+            app=self.teacher().run()
+            find(app.button,"產生練習題").click().run()
+            find(app.checkbox,"先導研究：跨週累進練習與第四週延宕").check().run()
+            self.assertFalse(app.exception)
+            self.assertEqual([w.value for w in app.selectbox if w.label=="實際授課日"],[None,None,None])
+            find(app.multiselect,"批次選擇本次已教生詞").set_value([0,1]).run()
+            find(app.selectbox,"這批生詞實際授課日").select(1).run()
+            find(app.button,"批次指定授課日").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual([w.value for w in app.selectbox if w.label=="實際授課日"],[1,1,None])
+            self.assertEqual([w.value for w in app.selectbox if w.label=="第二週保留至"],[0,0,0])
+
+    def test_vocab_picker_and_append_preserves_teacher_edits(self):
+        class Claims(dict):
+            is_logged_in = True
+        store = MemoryStore()
+        store.docs["book","catalog"]={"revision":1,"document":[
+            {"冊":"一","課":"一","course_id":"B01_L01","對話1生詞":["甲","乙"],"對話1":"這是甲。這是乙。",
+             "teacher_vocabulary":[{"word":"甲","pinyin":"jiǎ","meanings":{"en":"first","vi":"one-vi","id":"one-id"}},
+                                   {"word":"乙","pinyin":"yǐ","meanings":{"en":"second","vi":"two-vi","id":"two-id"}}]}]}
+        with patch("streamlit.user",Claims(iss="https://issuer.test",sub="s")), patch("cloud_teacher.TeacherStore",return_value=store):
+            app=self.teacher().run()
+            find(app.multiselect,"選擇本課生詞").set_value(["甲"]).run()
+            find(app.text_area,"補充生詞（每行一詞，也可用逗號分隔）").set_value("丙").run()
+            find(app.button,"產生練習題").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual([w.value for w in app.text_input if w.label=="生詞"],["甲","丙"])
+            self.assertEqual(find(app.text_input,"英語").value,"first")
+            find(app.text_input,"英語").set_value("first revised")
+            find(app.multiselect,"追加本課未選教材生詞").set_value(["乙"]).run()
+            find(app.button,"自動產生追加詞題目").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual([w.value for w in app.text_input if w.label=="生詞"],["甲","丙","乙"])
+            self.assertEqual(find(app.text_input,"英語").value,"first revised")
+            self.assertEqual([w.value for w in app.text_input if w.label=="英語"][-1],"second")
+
     def test_edit_reload_and_publish_with_private_alias_only(self):
         class Claims(dict):
             is_logged_in = True
@@ -90,7 +134,7 @@ class TeacherTests(unittest.TestCase):
         with patch("streamlit.user", Claims(iss="https://issuer.test", sub="s")), patch("cloud_teacher.TeacherStore", return_value=store), patch("github_publish.publish", return_value=("synthetic.json", {})) as push:
             app = self.teacher().run()
             find(app.selectbox, "冊次").select("二").run()
-            find(app.button, "以選擇的課次建立草稿").click().run()
+            find(app.button, "產生練習題").click().run()
             self.assertEqual(find(app.text_input, "生詞").value, "乙")
             self.assertIn("＿＿", find(app.text_input, "填空句").value)
             find(app.selectbox, "生詞類別").select("topic")
@@ -183,6 +227,16 @@ class TeacherTests(unittest.TestCase):
             find(app.text_input, "指定教材版本").set_value("v1")
             find(app.button, "儲存延宕測驗安排").click().run()
             self.assertEqual(store.registrations[-1][1]["operation"],"assign")
+            find(app.checkbox, "先導研究：第四週全班延宕測驗").check().run()
+            from datetime import date
+            find(app.date_input,"原課進課週週一").set_value(date(2026,12,7))
+            find(app.date_input,"教師指定第四週測驗日期").set_value(date(2026,12,31))
+            find(app.text_area,"學生代碼（每行一位；可一次安排全班）").set_value("\n".join(f"IT_S{i:02}" for i in range(17)))
+            find(app.text_input,"原課課程 ID").set_value("IT_COURSE")
+            find(app.text_input,"全課延宕版本（如 v1-w4）").set_value("v1-w4")
+            find(app.button,"安排第四週延宕測驗").click().run()
+            self.assertEqual(len(store.registrations[-1][1]["students"]),17)
+            self.assertEqual(store.registrations[-1][1]["regular_test_date"],"2026-12-31")
             find(app.button, "查詢研究紀錄").click().run()
             for page in PAGES:
                 find(app.radio, "研究頁面").set_value(page).run()
