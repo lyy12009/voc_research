@@ -59,7 +59,8 @@ async function loadBackend(){
 
 async function requestBackend(packet,timeout){
  const {projectUrl,publishableKey}=await loadBackend();
- const endpoint=packet.operation.startsWith('delayed_')?'vocab_delayed':'vocab_request';
+ const endpoint=packet.operation==='change_password'?'vocab_change_password':
+  packet.operation.startsWith('delayed_')?'vocab_delayed':'vocab_request';
  const controller=new AbortController();
  const timer=setTimeout(()=>controller.abort(),timeout);
  try{
@@ -160,7 +161,18 @@ async function dailyStart(nextLesson,nextStudent,nextPin,nextLanguage){
  }
 }
 
-async function init(){if(preview){courses=[window.VOCAB_PREVIEW];$('course').innerHTML='<option value="0">'+h(courses[0].title)+'</option>';['student','pin','mode'].forEach(id=>$(id).parentElement.hidden=true);$('researchDetails').hidden=true;$('previewChoose').hidden=false;$('sync').textContent='教師預覽：不登入、不儲存、不上傳';return;}try{let index=await(await fetch('./lessons/index.json',{cache:'no-store'})).json();let loaded=[];for(const file of index.files.filter(f=>!(index.hidden||[]).includes(f))){let l=await(await fetch('./lessons/'+encodeURIComponent(file),{cache:'no-store'})).json();if(l.schema==='vocab-research-1')loaded.push(l)}courses=loaded;$('course').innerHTML=courses.map((x,i)=>`<option value="${i}">${h(x.title||x.id)}｜${h(x.version||'')}</option>`).join('');if(!courses.length)throw Error('課程清單沒有有效資料')}catch(e){$('sync').textContent='教材讀取失敗：'+e.message}}init();
+function taiwanDate(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
+function refreshCourses(){
+ const selected=$('course').value;
+ const delayed=$('mode').value==='delayed', today=taiwanDate();
+ const options=courses.map((x,i)=>[x,i]).filter(([x])=>!x.scheduleRole||
+  (delayed?x.scheduleRole==='delayed':x.scheduleRole!=='delayed'&&x.practiceDate===today));
+ $('course').innerHTML=options.map(([x,i])=>`<option value="${i}">${h(x.title||x.id)}｜${h(x.version||'')}</option>`).join('');
+ if(options.some(([,i])=>String(i)===selected))$('course').value=selected;
+ $('start').disabled=!options.length;
+}
+async function init(){if(preview){courses=[window.VOCAB_PREVIEW];$('course').innerHTML='<option value="0">'+h(courses[0].title)+'</option>';['student','pin','mode'].forEach(id=>$(id).parentElement.hidden=true);$('researchDetails').hidden=true;$('previewChoose').hidden=false;$('sync').textContent='教師預覽：不登入、不儲存、不上傳';return;}try{let index=await(await fetch('./lessons/index.json',{cache:'no-store'})).json();let loaded=[];for(const file of index.files.filter(f=>!(index.hidden||[]).includes(f))){let l=await(await fetch('./lessons/'+encodeURIComponent(file),{cache:'no-store'})).json();if(l.schema==='vocab-research-1')loaded.push(l)}courses=loaded;refreshCourses();if(!courses.length)throw Error('課程清單沒有有效資料')}catch(e){$('sync').textContent='教材讀取失敗：'+e.message}}init();
+if(!preview)$('mode').onchange=refreshCourses;
 function makeEvent(action,extra={}){if(preview||!activeLock||!lesson||!student)return;let e={eventId:uuid(),clientTime:new Date().toISOString(),study:'vocab',sequence:++sequence,sessionId,practiceDate:dailyDate,appVersion:APP_VERSION,elapsedSessionMs:Math.max(0,Date.now()-sessionStarted),courseId:lesson.id,courseVersion:lesson.version,studentCode:student,mode:testing?'delayed':'practice',meaningLanguage:language,stage:['card','match','cloze'][phase]||'system',action,round,attempt,...extra};enqueue({project:backendConfig.projectUrl,event:e,studentCode:student});pending();saveSnapshot();if(getQueue().length>=20)flush()}
 // Durable local queue: batch up to 20 events. Never persist the student's PIN.
 const BATCH_SIZE=20, MAX_PAYLOAD_CHARS=120000;
@@ -232,6 +244,48 @@ $('retry').onclick=()=>{const code=$('student').value.trim(),secret=$('pin').val
  const blob=new Blob([JSON.stringify(records,null,2)],{type:'application/json'});
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='pending-events.json';a.click();URL.revokeObjectURL(a.href);
 };
+if(!preview){
+ const passwordDialog=$('passwordDialog'), passwordForm=$('passwordForm');
+ const message=$('passwordMessage'), savePassword=$('savePassword');
+ $('changePassword').onclick=()=>{
+  $('passwordStudent').value=$('student').value.trim();
+  message.textContent='';
+  passwordDialog.showModal();
+ };
+ $('closePassword').onclick=()=>passwordDialog.close();
+ passwordDialog.oncancel=event=>{if(savePassword.disabled)event.preventDefault()};
+ passwordDialog.onclose=()=>passwordForm.reset();
+ passwordForm.onsubmit=async event=>{
+  event.preventDefault();
+  const fields=new FormData(passwordForm);
+  const studentCode=String(fields.get('studentCode')).trim(), pin=String(fields.get('pin'));
+  const newPassword=String(fields.get('newPassword'));
+  if(newPassword!==fields.get('confirmation')||newPassword.trim()===''||
+      Array.from(newPassword).length<8||new TextEncoder().encode(newPassword).length>72){
+   message.textContent='請確認兩次新密碼一致，至少 8 字元、最多 72 個 UTF-8 位元組。';
+   return;
+  }
+  savePassword.disabled=true;
+  $('closePassword').disabled=true;
+  try{
+   const reply=await requestBackend({operation:'change_password',requestId:uuid(),protocol:PROTOCOL,studentCode,pin,newPassword},20000);
+   if(!reply.ok){
+    message.textContent=reply.error==='invalid_new_password'?'新密碼須與原密碼不同。':'驗證失敗，請確認學號與原密碼。';
+    return;
+   }
+   if($('student').value.trim()===studentCode)$('pin').value='';
+   if(student===studentCode)window.setTimeout(()=>window.location.reload(),2000);
+   $('sync').textContent='密碼已更新。請用新密碼登入；未同步事件仍會保留。';
+   passwordDialog.close();
+  }catch{
+   message.textContent='未收到更新確認。請先用新密碼嘗試登入，再決定是否重試。';
+  }finally{
+   savePassword.disabled=false;
+   $('closePassword').disabled=false;
+  }
+ };
+}
+
 let delayedOpening=false;
 async function openDelayed(ctx){
  if(delayedOpening)return;
@@ -279,7 +333,7 @@ async function openDelayed(ctx){
 }
 if(!preview)$('delayedClose').onclick=()=>$('delayedDialog').close();
 
-$('start').onclick=()=>{const nextLesson=courses[+$('course').value],nextStudent=$('student').value.trim(),nextPin=$('pin').value,nextLanguage=$('language').value;
+$('start').onclick=()=>{const nextLesson=$('course').value===''?null:courses[+$('course').value],nextStudent=$('student').value.trim(),nextPin=$('pin').value,nextLanguage=$('language').value;
  if(!nextLesson)return alert('請選擇課程');if((preview||mode.value!=='delayed')&&!(nextLesson.availableLanguages||['en']).includes(nextLanguage))return alert('這一課尚未完成此語言的詞義');if(!preview&&(!nextStudent||!nextPin))return alert('請輸入學生代碼與 PIN');if(!nextLesson.words?.length)return alert('沒有可用生詞');
 
  if(preview){lesson=nextLesson;student=nextStudent||'PREVIEW';pin='';language=nextLanguage;sessionId=uuid();sessionStarted=Date.now();phase=Number($('previewStage').value);clozeOrder=[];clozeMethods={};clozeErrors={};matchState=null;round=phase===0?0:1;ix=0;flipped=false;completed=false;$('workspace').classList.remove('hidden');render();return;}
