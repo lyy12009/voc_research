@@ -1,5 +1,6 @@
 """Publish only allowlisted student files, using a single non-force Git ref update."""
 import base64, http.client, json, re, time, urllib.request, urllib.error
+from datetime import date
 from pathlib import Path
 OWNER='lyy12009'; REPO='voc_research'; BRANCH='codex/vocab-cloud-test-synthetic'
 BASE=f'https://api.github.com/repos/{OWNER}/{REPO}'
@@ -181,10 +182,30 @@ def publish(token,public,student_assets,backend,branch=BRANCH):
         if not re.fullmatch(r'[A-Za-z0-9_.-]{1,90}',str(public.get(key,''))):
             raise ValueError('課程 ID 或版本格式不合法')
     word_fields={'id','word','pinyin','meaning','meanings','sentence','category','source'}
+    schedule_fields={'studyWeekStart','scheduleRole','practiceDate'}
     course_fields={'schema','id','version','title','book','lesson','appVersion','backendProtocol',
-                   'quizMode','availableAt','clozeGrading','availableLanguages','words'}
+                   'quizMode','availableAt','clozeGrading','availableLanguages','words'} | schedule_fields
     if set(public)-course_fields or any(set(word)-word_fields for word in public['words']):
         raise ValueError('公開教材包含非允許欄位')
+    # The v3 schedule is public metadata, not a private answer key. Require an
+    # internally consistent set of all three fields, while keeping legacy lessons valid.
+    if set(public) & schedule_fields:
+        try:
+            start=date.fromisoformat(public['studyWeekStart'])
+            if start.isoformat()!=public['studyWeekStart'] or start.weekday()!=0:
+                raise ValueError
+            role=public['scheduleRole']
+            day=public['practiceDate']
+            if role=='delayed':
+                if day is not None: raise ValueError
+            elif role in ('intro','review'):
+                practice=date.fromisoformat(day)
+                offset=(practice-start).days
+                if practice.isoformat()!=day or offset not in (range(5) if role=='intro' else range(7,12)):
+                    raise ValueError
+            else: raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('公開教材的研究排程欄位不一致') from None
     raw=encode_json(public)
     if token.encode() in raw or re.search(rb'(?:sb_secret_|github_pat_|ghp_)[A-Za-z0-9_-]{12,}',raw):
         raise ValueError('公開教材含有疑似憑證')
