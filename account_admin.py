@@ -6,6 +6,7 @@ import re
 import streamlit as st
 
 from cloud_teacher import TeacherStore, principal
+from student_roster import parse_school_ids
 
 HEADERS = ["班", "學號", "密碼"]
 
@@ -69,6 +70,17 @@ def render():
                     raise ValueError("請選擇 CSV 檔")
                 n = store.accounts("import_students", {"students":parse_students(upload.getvalue())})
                 st.success(f"已匯入 {n} 位學生")
+        with st.form("account_school_ids", clear_on_submit=True):
+            st.subheader("依學號批次建立初始帳號")
+            class_name = st.text_input("班級名稱")
+            school_ids = st.text_area("學號（每行一個，也可逗號分隔）")
+            st.caption("學號將同時作為學生代碼及初始 PIN；請學生首次登入後修改密碼。若有任何學號已存在，整批不會覆蓋既有帳號。")
+            confirmed = st.checkbox("確認以學號作為初始 PIN，並提醒學生修改密碼")
+            if st.form_submit_button("批次建立學生帳號"):
+                if not confirmed:
+                    raise ValueError("請確認初始密碼設定")
+                n = store.accounts("import_students", {"students":parse_school_ids(class_name, school_ids)})
+                st.success(f"已建立 {n} 位學生帳號")
         accounts = store.accounts("list")
         st.subheader("出題教師")
         st.dataframe(accounts["teachers"], hide_index=True)
