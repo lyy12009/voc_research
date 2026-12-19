@@ -1,0 +1,37 @@
+{
+  "schema": "vocab-research-1",
+  "id": "IT_V3_PUBLISH_20261219",
+  "version": "v1-w1d1",
+  "title": "V3 合成發布驗收（非研究課程）｜2026-12-14 進課",
+  "book": "合成",
+  "lesson": "驗收",
+  "appVersion": "0.3.11",
+  "backendProtocol": "supabase-v1",
+  "quizMode": "practice",
+  "availableAt": null,
+  "clozeGrading": "server",
+  "availableLanguages": [
+    "en",
+    "vi",
+    "id"
+  ],
+  "words": [
+    {
+      "id": "WC680A61451",
+      "word": "丙",
+      "pinyin": "bǐng",
+      "meaning": "",
+      "meanings": {
+        "en": "third in a sequence",
+        "vi": "thứ ba",
+        "id": "ketiga"
+      },
+      "sentence": "這個符號是＿＿。",
+      "category": "supplement",
+      "source": "教師補充"
+    }
+  ],
+  "studyWeekStart": "2026-12-14",
+  "scheduleRole": "intro",
+  "practiceDate": "2026-12-14"
+}
