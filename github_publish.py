@@ -184,11 +184,13 @@ def publish(token,public,student_assets,backend,branch=BRANCH):
     word_fields={'id','word','pinyin','meaning','meanings','sentence','category','source'}
     schedule_fields={'studyWeekStart','scheduleRole','practiceDate'}
     course_fields={'schema','id','version','title','book','lesson','appVersion','backendProtocol',
-                   'quizMode','availableAt','clozeGrading','availableLanguages','words'} | schedule_fields
+                   'quizMode','availableAt','clozeGrading','availableLanguages','words','practiceStages'} | schedule_fields
     if set(public)-course_fields or any(set(word)-word_fields for word in public['words']):
         raise ValueError('公開教材包含非允許欄位')
     # The v3 schedule is public metadata, not a private answer key. Require an
     # internally consistent set of all three fields, while keeping legacy lessons valid.
+    if 'practiceStages' in public and (public['practiceStages'] != 'four_stage_v1' or 'vi' not in public.get('availableLanguages', [])):
+        raise ValueError('四階段教材須具備越南語詞義及正確的練習模式')
     if set(public) & schedule_fields:
         try:
             start=date.fromisoformat(public['studyWeekStart'])
