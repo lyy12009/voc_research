@@ -5,7 +5,7 @@ from datetime import date
 
 CATEGORIES = {"textbook": "教材基本生詞", "topic": "主題生詞", "supplement": "教師臨時補充生詞",
               "unknown": "類別未記錄"}
-STAGES = {"meaning_match": "詞義配對", "context_cloze": "句子填空"}
+STAGES = {"audio_match": "聽音配對", "meaning_match": "詞義配對", "context_cloze": "句子填空"}
 
 def answers(events, question=None):
     return [row for row in events if row.get("action") == "answer" and row.get("mode") == "practice"
@@ -95,5 +95,25 @@ def course_stats(sessions, events):
             "已開始日數": len(rows), "已完成日數": sum(bool(row["completed_at"]) for row in rows),
             "未完成日數": sum(not row["completed_at"] for row in rows),
             "有事件時間的日場次": len(spans), "觀測工作階段經過秒數合計": sum(spans) / 1000 if spans else None,
+        })
+    return output
+
+
+def card_stats(events):
+    """Observed review events only; time is elapsed card dwell, not attention."""
+    rows = [e for e in events if e.get("stage") == "card" and e.get("word_id")
+            and e.get("action") in ("card_flip", "card_audio", "card_next")]
+    output = []
+    fields = ("student_code","course_id","course_version","session_id","word_id","practice_date")
+    for key, group in sorted(grouped(rows, fields).items()):
+        flips = [r for r in group if r["action"] == "card_flip"]
+        durations = [integer(r.get("card_elapsed_ms")) for r in group if r["action"] == "card_next"]
+        times = [x for x in durations if x is not None]
+        output.append(dict(zip(fields, key)) | {
+            "flips":len(flips), "to_back":sum(r.get("face")=="back" for r in flips),
+            "to_front":sum(r.get("face")=="front" for r in flips),
+            "unknown_face":sum(r.get("face") not in ("back","front") for r in flips),
+            "audio_requests":sum(r["action"]=="card_audio" for r in group),
+            "next_count":len(durations), "observed_dwell_ms":sum(times) if times else None,
         })
     return output
