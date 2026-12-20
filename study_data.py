@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from delayed_metrics import associations, delayed_links, first_per_word, retention_by_category
-from research_metrics import category_stats, course_stats
+from research_metrics import category_stats, course_stats, card_stats
 from study_analysis import acquisition_summary, attach_pos, daily_rounds, grouped_scores, index_pos
 
 
@@ -70,7 +70,7 @@ def build_study(store, query):
         "pos_delayed": grouped_scores(links,"part_of_speech",delayed=True),
         "associations": associations(links),
     }
-    return {"events":events,"words":words,"history":history["events"],"tests":delayed["tests"],
+    return {"events":events,"cards":card_stats(events),"words":words,"history":history["events"],"tests":delayed["tests"],
             "links":links,"initial":initial,"tables":tables,
             "rounds":daily_rounds(daily["sessions"],events,words,complete),
             "course":course_stats(daily["sessions"],events if complete else [])}
