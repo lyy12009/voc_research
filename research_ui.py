@@ -19,7 +19,7 @@ from weekly_plan import delayed_packet
 PAGES = ("研究總覽", "學生學習歷程", "不同類別生詞的比較分析", "主動提取練習與延宕記憶分析", "研究資料匯出")
 
 
-def export_zip(linked, events, tests, tables=None, initial=(), rounds=(), course=()):
+def export_zip(linked, events, tests, tables=None, initial=(), rounds=(), course=(), cards=()):
     salt = secrets.token_bytes(32)
 
     def pseudonym(kind, value):
@@ -62,13 +62,15 @@ def export_zip(linked, events, tests, tables=None, initial=(), rounds=(), course
         student, day = event["student_code"], event["practice_date"]
         dated[student] = min(day, dated.get(student, day))
     practice = [identity(r) | {
-        "word_id": r["word_id"], "event": pseudonym("event", r["event_id"]),
+        "word_id": r.get("word_id"), "event": pseudonym("event", r["event_id"]),
         "day": (date.fromisoformat(r["practice_date"]) - date.fromisoformat(dated[r["student_code"]])).days,
-        "correct_server": r["correct_server"], "target_hit": r["target_hit"],
-        "word_attempt": integer(r["word_attempt"]), "session": pseudonym("session", r["session_id"]),
-        "submission": pseudonym("submission", r["submission_id"]) if r["submission_id"] else None,
-        "stage": r["stage"] if r["stage"] in ("card", "match", "cloze") else None,
-        "action": r["action"] if r["action"] in ("answer", "card_audio", "card_flip", "card_next") else "other",
+        "correct_server": r["correct_server"], "target_hit": r.get("target_hit"),
+        "word_attempt": integer(r.get("word_attempt")), "session": pseudonym("session", r["session_id"]),
+        "submission": pseudonym("submission", r["submission_id"]) if r.get("submission_id") else None,
+        "stage": r["stage"] if r["stage"] in ("card", "audio", "match", "cloze", "system") else None,
+        "action": r["action"] if r["action"] in ("answer", "audio_play", "card_audio", "card_flip", "card_next", "stage_pass", "stage_start", "round_end", "session_start", "session_complete") else "other",
+        **{k:r.get(k) for k in ("question_type","meaning_language","face","selected_word_id","sequence","first_attempt")},
+        **{k:integer(r.get(k)) for k in ("card_elapsed_ms","selection_latency_ms","elapsed_match_ms","elapsed_cloze_round_ms","elapsed_session_ms")},
     } for r in events]
     summary = tables or {}
     initial_export = [{"student":pseudonym("student",r["student_code"]),"word_id":r["word_id"],
@@ -79,7 +81,10 @@ def export_zip(linked, events, tests, tables=None, initial=(), rounds=(), course
                      "completed":r["completed"],"first_all_correct_round":r["first_all_correct_round"]} for r in rounds]
     course_export = [{k:v for k,v in r.items() if k!="student_code"} |
                      {"student":pseudonym("student",r["student_code"])} for r in course]
-    summary = summary | {"course_overview":course_export}
+    card_export = [identity(r) | {"session":pseudonym("session",r["session_id"]),
+                        **{k:r.get(k) for k in ("word_id","flips","to_back","to_front","unknown_face",
+                                                "audio_requests","next_count","observed_dwell_ms")}} for r in cards]
+    summary = summary | {"course_overview":course_export,"card_review":card_export}
     workbook_tables = summary | {"acquisition_detail":initial_export,"daily_rounds":rounds_export,
                                  "delayed":delayed,"assessments":assessments,"practice":practice}
     workbook = io.BytesIO()
@@ -98,10 +103,12 @@ def export_zip(linked, events, tests, tables=None, initial=(), rounds=(), course
                     "answer_type", "is_makeup", "delay_days", *cost_fields, "schedule_protocol", "scheduled_delay_days", "actual_retention_days", "lesson_practice_days", "intervening_other_course_retrievals", "post_review_retrievals", "same_day_exposure_uncertain", "initial_event", "prior_practice_events", "last_lesson_practice_events", "interim_events", "timing_uncertain_events")))
         archive.writestr("assessments.csv", encode(assessments, (*shared, "status", "delay_days", "schedule_protocol", "missed_regular_window")))
         archive.writestr("practice.csv", encode(practice, (*shared, "word_id", "event", "day", "correct_server",
-                    "target_hit", "word_attempt", "session", "submission", "stage", "action")))
+                    "target_hit", "word_attempt", "session", "submission", "stage", "action", "question_type", "meaning_language", "face", "selected_word_id", "sequence", "first_attempt", "card_elapsed_ms", "selection_latency_ms", "elapsed_match_ms", "elapsed_cloze_round_ms", "elapsed_session_ms")))
         archive.writestr("欄位說明.txt", "student、event、session、submission 為此份 ZIP 專用的代碼。\n"
             "practice.day 從學生在本次查詢最早練習日算起。delay_days 從進課週週五（新版）或舊版課程結束日算起。actual_retention_days 以該學生該課該詞最後有確認的填空提取日計算；同日事件時間不確定另標。\n"
             "target_hit 為原目標詞判定，correct_server 為後端語境正確性。缺考僅見於 assessments。\n"
+            "card_review：翻面方向與語音播放請求；observed_dwell_ms 是字卡停留經過時間，非持續專注時間。未記錄的舊版時間留空。\n"
+            "audio_match、meaning_match、context_cloze 分開；字卡不算作主動提取。\n"
             "初期與再次接觸以事件代碼連回 practice。刪除實際答案及絕對時間以降低間接辨識風險。")
     return stream.getvalue()
 
@@ -184,6 +191,8 @@ def render(store, settings):
         st.subheader("延宕出席與試卷狀態")
         st.dataframe(data["tests"])
     elif page == PAGES[1]:
+        st.subheader("逐詞字卡複習（翻面、播放請求、停留時間）")
+        st.dataframe(data["cards"])
         st.subheader("逐事件日常作答")
         st.dataframe(data["events"])
         st.subheader("各版本答案鍵")
@@ -221,6 +230,6 @@ def render(store, settings):
         references.update(row["initial_event"] for row in links if row.get("initial_event"))
         references.update(row["first_correct_event"] for row in links if row.get("first_correct_event"))
         export_ids = references | {row["event_id"] for row in data["events"]}
-        export_events = [row for row in data["history"] if row["event_id"] in export_ids]
-        st.download_button("下載去識別化研究 ZIP", export_zip(links, export_events, data["tests"],tables,data["initial"],data["rounds"],data["course"]),
+        export_events = list(({row["event_id"]:row for row in data["history"] if row["event_id"] in export_ids} | {row["event_id"]:row for row in data["events"]}).values())
+        st.download_button("下載去識別化研究 ZIP", export_zip(links, export_events, data["tests"],tables,data["initial"],data["rounds"],data["course"],data["cards"]),
                            "vocab-research.zip", "application/zip")
