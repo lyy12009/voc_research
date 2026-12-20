@@ -6,3 +6,5 @@ main{max-width:1440px}.matchgrid>div{display:block}.matchpool{display:grid;grid-
 #delayedDialog,#passwordDialog{width:min(36rem,calc(100% - 2rem));max-height:85vh;border:1px solid #c7ced8;border-radius:12px;padding:1.25rem;overflow:auto}
 #delayedDialog::backdrop,#passwordDialog::backdrop{background:#102132b8}
 #delayedDialog input,#passwordDialog input{display:block;margin-top:.35rem}
+
+button.bigcard{width:100%;color:#172238;} .matchcard+button{margin-left:0}

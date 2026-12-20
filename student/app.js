@@ -1,9 +1,10 @@
 "use strict";
 const $=x=>document.getElementById(x), h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const preview=!!window.VOCAB_PREVIEW;
-const APP_VERSION='0.3.11', PROTOCOL='supabase-v1';
+const APP_VERSION='0.3.11', CLIENT_VERSION='0.3.12', PROTOCOL='supabase-v1';
 let dailyDate='',dailySyncing=false,matchState=null,activeLock=null;
-let clozeMethods={},clozeErrors={};
+let clozeMethods={},clozeErrors={},cardStarted=0;
+const four=x=>x?.practiceStages==='four_stage_v1';
 let sequence=0,authenticatedStudent='';
 let courses=[],lesson=null,student='',pin='',phase=0,ix=0,flipped=false,round=0,attempt=0,answers={},testing=false,completed=false,uploading=false,language='en',sessionId='',sessionStarted=0,matchStarted=0,clozeStarted=0;
 const eventPrefix='vocabSupabasePending:', rejectedPrefix='vocabSupabaseRejected:';
@@ -32,11 +33,11 @@ function snapshotPath({studentCode=student,courseId=lesson?.id,practiceDate=dail
 }
 function readLocal(key){try{return JSON.parse(localStorage.getItem(key)||'null')}catch{return null}}
 function reservationPath(code,id,date){return 'vocabSupabaseReservation:'+JSON.stringify([backendConfig?.projectUrl,code,id,date])}
-function saveSnapshot(){if(preview||!activeLock||!sessionId||!dailyDate)return false;try{localStorage.setItem(snapshotPath(),JSON.stringify({student,courseId:lesson.id,courseVersion:lesson.version,lesson,practiceDate:dailyDate,sessionId,sessionStarted,matchStarted,clozeStarted,sequence,phase,ix,flipped,round,attempt,language,clozeOrder:clozeOrder.map(x=>x.id),matchState,clozeMethods,clozeErrors,clozeInput:phase===2?[...$('screen').querySelectorAll('[data-fill]')].map(x=>[x.dataset.fill,x.value]):[],completed}));return true;}catch(e){$('sync').textContent='本機進度儲存失敗，請確認瀏覽器未封鎖網站資料'}}
+function saveSnapshot(){if(preview||!activeLock||!sessionId||!dailyDate)return false;try{localStorage.setItem(snapshotPath(),JSON.stringify({student,courseId:lesson.id,courseVersion:lesson.version,lesson,practiceDate:dailyDate,sessionId,sessionStarted,matchStarted,clozeStarted,cardStarted,sequence,phase,ix,flipped,round,attempt,language,clozeOrder:clozeOrder.map(x=>x.id),matchState,clozeMethods,clozeErrors,clozeInput:phase===2?[...$('screen').querySelectorAll('[data-fill]')].map(x=>[x.dataset.fill,x.value]):[],completed}));return true;}catch(e){$('sync').textContent='本機進度儲存失敗，請確認瀏覽器未封鎖網站資料'}}
 function restoreSnapshot(snap){
  if(!snap||snap.student!==student||snap.courseId!==lesson.id||snap.courseVersion!==lesson.version||snap.practiceDate!==dailyDate||snap.sessionId!==sessionId)return false;
  sequence=snap.sequence||0;
- sessionStarted=snap.sessionStarted||Date.now();matchStarted=snap.matchStarted||0;clozeStarted=snap.clozeStarted||0;phase=snap.phase||0;ix=snap.ix||0;flipped=!!snap.flipped;round=snap.round||0;attempt=snap.attempt||0;language=snap.language||language;
+ sessionStarted=snap.sessionStarted||Date.now();matchStarted=snap.matchStarted||0;clozeStarted=snap.clozeStarted||0;cardStarted=snap.cardStarted||0;phase=snap.phase||0;ix=snap.ix||0;flipped=!!snap.flipped;round=snap.round||0;attempt=snap.attempt||0;language=snap.language||language;
  clozeOrder=(snap.clozeOrder||[]).map(id=>lesson.words.find(x=>x.id===id)).filter(Boolean);
  clozeMethods=snap.clozeMethods||{};clozeErrors=snap.clozeErrors||{};matchState=snap.matchState||null;completed=!!snap.completed;
  $('workspace').classList.remove('hidden');$('courseTitle').textContent=lesson.title+'｜'+lesson.version;render();
@@ -99,7 +100,8 @@ async function dailyStart(nextLesson,nextStudent,nextPin,nextLanguage){
  dailySyncing=true;$('start').disabled=true;$('workspace').inert=true;
  $('sync').textContent='正在由 Supabase 確認今日練習資格…';
  try{
-  await controlRequest(ctx,'version');
+  const version=await controlRequest(ctx,'version');
+  if(four(nextLesson)&&version.fourStage!==true)throw Error('四階段研究資料庫尚未就緒');
   const status=await controlRequest(ctx,'daily_status');
   authenticatedStudent=nextStudent;
   const day=status.practiceDate;
@@ -149,7 +151,7 @@ async function dailyStart(nextLesson,nextStudent,nextPin,nextLanguage){
    if(saveSnapshot())localStorage.setItem(reservation,JSON.stringify({sid:sessionId,pending:false}));
    $('sync').textContent='已恢復今天未完成的練習';flush();return;
   }
-  sequence=0;sessionStarted=Date.now();matchStarted=0;clozeStarted=0;phase=0;clozeOrder=[];clozeMethods={};clozeErrors={};matchState=null;matchAttempt=0;ix=0;flipped=false;round=0;attempt=0;answers={};completed=false;
+  sequence=0;sessionStarted=Date.now();matchStarted=0;clozeStarted=0;cardStarted=0;phase=0;clozeOrder=[];clozeMethods={};clozeErrors={};matchState=null;matchAttempt=0;ix=0;flipped=false;round=0;attempt=0;answers={};completed=false;
   $('workspace').classList.remove('hidden');$('courseTitle').textContent=lesson.title+'｜'+lesson.version;
   makeEvent('session_start',{wordCount:lesson.words.length});render();
   if(saveSnapshot())localStorage.setItem(reservation,JSON.stringify({sid:sessionId,pending:false}));
@@ -170,10 +172,19 @@ function refreshCourses(){
  $('course').innerHTML=options.map(([x,i])=>`<option value="${i}">${h(x.title||x.id)}｜${h(x.version||'')}</option>`).join('');
  if(options.some(([,i])=>String(i)===selected))$('course').value=selected;
  $('start').disabled=!options.length;
+ refreshLanguage();
 }
-async function init(){if(preview){courses=[window.VOCAB_PREVIEW];$('course').innerHTML='<option value="0">'+h(courses[0].title)+'</option>';['student','pin','mode'].forEach(id=>$(id).parentElement.hidden=true);$('researchDetails').hidden=true;$('previewChoose').hidden=false;$('sync').textContent='教師預覽：不登入、不儲存、不上傳';return;}try{let index=await(await fetch('./lessons/index.json',{cache:'no-store'})).json();let loaded=[];for(const file of index.files.filter(f=>!(index.hidden||[]).includes(f))){let l=await(await fetch('./lessons/'+encodeURIComponent(file),{cache:'no-store'})).json();if(l.schema==='vocab-research-1')loaded.push(l)}courses=loaded;refreshCourses();if(!courses.length)throw Error('課程清單沒有有效資料')}catch(e){$('sync').textContent='教材讀取失敗：'+e.message}}init();
+function refreshLanguage(){
+ const c=courses[+$('course').value], available=c?.availableLanguages||['en'];
+ const labels={vi:'越南語 Tiếng Việt',en:'英文 English',id:'印尼語 Bahasa Indonesia'};
+ $('language').innerHTML=['vi','en','id'].filter(v=>available.includes(v)).map(v=>`<option value="${v}">${labels[v]}</option>`).join('');
+ $('previewStage').querySelector('[value="3"]').hidden=!four(c);
+ if(!four(c)&&$('previewStage').value==='3')$('previewStage').value='0';
+}
+$('course').onchange=refreshLanguage;
+async function init(){if(preview){courses=[window.VOCAB_PREVIEW];$('course').innerHTML='<option value="0">'+h(courses[0].title)+'</option>';['student','pin','mode'].forEach(id=>$(id).parentElement.hidden=true);$('researchDetails').hidden=true;$('previewChoose').hidden=false;refreshLanguage();$('sync').textContent='教師預覽：不登入、不儲存、不上傳';return;}try{let index=await(await fetch('./lessons/index.json',{cache:'no-store'})).json();let loaded=[];for(const file of index.files.filter(f=>!(index.hidden||[]).includes(f))){let l=await(await fetch('./lessons/'+encodeURIComponent(file),{cache:'no-store'})).json();if(l.schema==='vocab-research-1')loaded.push(l)}courses=loaded;refreshCourses();if(!courses.length)throw Error('課程清單沒有有效資料')}catch(e){$('sync').textContent='教材讀取失敗：'+e.message}}init();
 if(!preview)$('mode').onchange=refreshCourses;
-function makeEvent(action,extra={}){if(preview||!activeLock||!lesson||!student)return;let e={eventId:uuid(),clientTime:new Date().toISOString(),study:'vocab',sequence:++sequence,sessionId,practiceDate:dailyDate,appVersion:APP_VERSION,elapsedSessionMs:Math.max(0,Date.now()-sessionStarted),courseId:lesson.id,courseVersion:lesson.version,studentCode:student,mode:testing?'delayed':'practice',meaningLanguage:language,stage:['card','match','cloze'][phase]||'system',action,round,attempt,...extra};enqueue({project:backendConfig.projectUrl,event:e,studentCode:student});pending();saveSnapshot();if(getQueue().length>=20)flush()}
+function makeEvent(action,extra={}){if(preview||!activeLock||!lesson||!student)return;let e={eventId:uuid(),clientTime:new Date().toISOString(),study:'vocab',sequence:++sequence,sessionId,practiceDate:dailyDate,appVersion:CLIENT_VERSION,elapsedSessionMs:Math.max(0,Date.now()-sessionStarted),courseId:lesson.id,courseVersion:lesson.version,studentCode:student,mode:testing?'delayed':'practice',meaningLanguage:language,stage:['card','match','cloze','audio'][phase]||'system',action,round,attempt,...extra};enqueue({project:backendConfig.projectUrl,event:e,studentCode:student});pending();saveSnapshot();if(getQueue().length>=20)flush()}
 // Durable local queue: batch up to 20 events. Never persist the student's PIN.
 const BATCH_SIZE=20, MAX_PAYLOAD_CHARS=120000;
 const scopeOf=e=>JSON.stringify([e.studentCode,e.courseId,e.courseVersion,e.practiceDate,e.sessionId]);
@@ -336,43 +347,64 @@ if(!preview)$('delayedClose').onclick=()=>$('delayedDialog').close();
 $('start').onclick=()=>{const nextLesson=$('course').value===''?null:courses[+$('course').value],nextStudent=$('student').value.trim(),nextPin=$('pin').value,nextLanguage=$('language').value;
  if(!nextLesson)return alert('請選擇課程');if((preview||mode.value!=='delayed')&&!(nextLesson.availableLanguages||['en']).includes(nextLanguage))return alert('這一課尚未完成此語言的詞義');if(!preview&&(!nextStudent||!nextPin))return alert('請輸入學生代碼與 PIN');if(!nextLesson.words?.length)return alert('沒有可用生詞');
 
- if(preview){lesson=nextLesson;student=nextStudent||'PREVIEW';pin='';language=nextLanguage;sessionId=uuid();sessionStarted=Date.now();phase=Number($('previewStage').value);clozeOrder=[];clozeMethods={};clozeErrors={};matchState=null;round=phase===0?0:1;ix=0;flipped=false;completed=false;$('workspace').classList.remove('hidden');render();return;}
+ if(preview){lesson=nextLesson;student=nextStudent||'PREVIEW';pin='';language=nextLanguage;sessionId=uuid();sessionStarted=Date.now();cardStarted=0;matchStarted=0;clozeStarted=0;phase=Number($('previewStage').value);clozeOrder=[];clozeMethods={};clozeErrors={};matchState=null;round=phase===0?0:1;ix=0;flipped=false;completed=false;$('workspace').classList.remove('hidden');render();return;}
  if($('mode').value==='delayed'){openDelayed({lesson:nextLesson,student:nextStudent,pin:nextPin});return;}
  dailyStart(nextLesson,nextStudent,nextPin,nextLanguage);
 };
 function msg(t,type='hint'){$('notice').innerHTML=`<p class="${type}">${h(t)}</p>`}
-function progress(){$('stepLabel').textContent=testing?'延宕測驗':['① 字卡','② 詞義配對','③ 句子填空'][phase];$('progress').style.width=(testing?100:(phase*100/3+(phase===0?(ix+1)/lesson.words.length*100/3:0)))+'%';$('notice').innerHTML=''}
-function render(){progress();if(completed){$('screen').innerHTML=preview?'<h2>預覽練習完成</h2><p>沒有任何研究資料被儲存或上傳。</p>':'<h2>本次練習已送出</h2><p>請確認資料上傳狀態；若尚有待確認事件，請使用重送功能。不要將此畫面視為後端已成功保存的證明。</p>';return}if(phase===0)card();else if(phase===1)match();else cloze()}
-function card(){let x=lesson.words[ix];$('screen').innerHTML=`<h2>字卡 ${ix+1}／${lesson.words.length}</h2><div class="bigcard" id="flip"><strong>${h(x.word)}</strong><div class="face">${flipped?`${h(x.pinyin)}<br>${h((x.meanings||{})[language]||x.meaning)}`:'點此翻卡確認'}</div></div><div class="row" style="margin-top:15px"><button id="audio" class="secondary">🔊 發音</button><button id="next">${ix+1===lesson.words.length?'開始配對':'下一張'}</button></div>`;$('flip').onclick=()=>{flipped=!flipped;makeEvent('card_flip',{wordId:x.id,word:x.word,face:flipped?'back':'front'});saveSnapshot();card()};$('audio').onclick=()=>{if('speechSynthesis'in window){let u=new SpeechSynthesisUtterance(x.word);u.lang='zh-TW';speechSynthesis.speak(u)}makeEvent('card_audio',{wordId:x.id,word:x.word})};$('next').onclick=()=>{makeEvent('card_next',{wordId:x.id,word:x.word});flipped=false;if(++ix>=lesson.words.length){phase=1;ix=0;round=1;matchState=null;makeEvent('stage_start')}saveSnapshot();render()}}
+function progress(){$('stepLabel').textContent=testing?'延宕測驗':(four(lesson)?['① 字卡','③ 詞義配對','④ 句子填空','② 聽音配對']:['① 字卡','② 詞義配對','③ 句子填空'])[phase];$('progress').style.width=(testing?100:(((four(lesson)?[0,2,3,1][phase]:phase)+(phase===0?(ix+1)/lesson.words.length:0))*100/(four(lesson)?4:3)))+'%';$('notice').innerHTML=''}
+function render(){progress();if(completed){$('screen').innerHTML=preview?'<h2>預覽練習完成</h2><p>沒有任何研究資料被儲存或上傳。</p>':'<h2>本次練習已送出</h2><p>請確認資料上傳狀態；若尚有待確認事件，請使用重送功能。不要將此畫面視為後端已成功保存的證明。</p>';return}if(phase===0)card();else if(phase===1||phase===3)match(phase===3);else cloze()}
+function playWord(x,action){
+ if(!('speechSynthesis'in window)||typeof SpeechSynthesisUtterance!=='function'){
+  msg('此瀏覽器不支援語音播放，請使用支援中文語音的瀏覽器。','bad');return false;
+ }
+ const u=new SpeechSynthesisUtterance(x.word);u.lang='zh-TW';
+ const voices=speechSynthesis.getVoices?.()||[];
+ const voice=voices.find(v=>/^zh[-_]TW/i.test(v.lang))||voices.find(v=>/^zh/i.test(v.lang));
+ if(voices.length&&!voice){msg('找不到中文語音，請先啟用裝置的中文語音。','bad');return false;}
+ if(voice)u.voice=voice;
+ u.onerror=()=>msg('語音未能播放，請檢查裝置音量及中文語音，重新點擊。','bad');
+ try{speechSynthesis.cancel();speechSynthesis.speak(u);}catch{msg('無法播放語音，請重試。','bad');return false;}
+ makeEvent(action,{wordId:x.id,word:x.word});return true;
+}
+function card(){
+ let x=lesson.words[ix];if(!cardStarted)cardStarted=Date.now();
+ const meaning=(x.meanings||{})[language]||x.meaning||'';
+ $('screen').innerHTML=`<h2>字卡 ${ix+1}／${lesson.words.length}</h2><button class="bigcard" id="flip" aria-label="翻面字卡">${four(lesson)&&flipped?"":`<strong>${h(x.word)}</strong>`}<span class="face">${flipped?`${h(x.pinyin)}<br>${h(meaning)}`:'點此翻卡確認'}</span></button><div class="row" style="margin-top:15px"><button id="audio" class="secondary">🔊 發音</button><button id="next">${ix+1===lesson.words.length?(four(lesson)?'開始聽音配對':'開始配對'):'下一張'}</button></div>`;
+ $('flip').onclick=()=>{flipped=!flipped;makeEvent('card_flip',{wordId:x.id,word:x.word,face:flipped?'back':'front'});saveSnapshot();card()};
+ $('audio').onclick=()=>playWord(x,'card_audio');
+ $('next').onclick=()=>{makeEvent('card_next',{wordId:x.id,word:x.word,cardElapsedMs:Math.max(0,Date.now()-cardStarted)});cardStarted=0;flipped=false;if(++ix>=lesson.words.length){phase=four(lesson)?3:1;ix=0;round=1;matchState=null;makeEvent('stage_start')}saveSnapshot();render()}
+}
 function shuffled(a){let b=[...a];for(let i=b.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]]}return b}
 let matchAttempt=0;
-function match(){
- const cached=matchState&&matchState.courseId===lesson.id?matchState:null;
+function match(audio=false){
+ const stage=audio?3:1;
+ const cached=matchState&&matchState.courseId===lesson.id&&(matchState.stage||1)===stage?matchState:null;
  const group=cached?cached.left.map(id=>lesson.words.find(x=>x.id===id)).filter(Boolean):shuffled(lesson.words);
  const right=cached?cached.right.map(id=>lesson.words.find(x=>x.id===id)).filter(Boolean):shuffled(group);
  const done=new Set(cached?.done||[]), attempts=new Map(cached?.attempts||[]), errorsByWord=new Map(cached?.errorsByWord||[]);
  matchAttempt=[...attempts.values()].reduce((sum,count)=>sum+count,0);
  let chosen=null,errors=cached?.errors||0,chosenAt=0;
- function keepMatch(){matchState={courseId:lesson.id,left:group.map(x=>x.id),right:right.map(x=>x.id),done:[...done],attempts:[...attempts],errorsByWord:[...errorsByWord],errors};saveSnapshot()}
+ function keepMatch(){matchState={courseId:lesson.id,stage,left:group.map(x=>x.id),right:right.map(x=>x.id),done:[...done],attempts:[...attempts],errorsByWord:[...errorsByWord],errors};saveSnapshot()}
  if(!cached)keepMatch();
  if(!matchStarted)matchStarted=Date.now();round=1;
  const meaning=x=>(x.meanings||{})[language]||x.meaning;
- $('screen').innerHTML=`<h2>整課詞義卡片配對</h2><p class="hint">先選中文，再選對應詞義。配對正確後兩張卡片消失；配錯可繼續嘗試。</p><div class="matchsticky"><strong id="matchStatus">已完成 0／${group.length}</strong><span id="matchFeedback" role="status" aria-live="polite"></span><div class="bar"><div id="matchProgress" style="width:0%"></div></div></div><div class="matchgrid"><div><h3>中文生詞</h3><div class="matchpool">${group.map((x,i)=>`<button class="matchcard" data-left="${i}">${h(x.word)}</button>`).join('')}</div></div><div><h3>母語詞義</h3><div class="matchpool">${right.map((x,i)=>`<button class="matchcard" data-right="${i}">${h(meaning(x))}</button>`).join('')}</div></div></div><button id="nextGroup" disabled>完成全部配對後進入填空</button>`;
+ $('screen').innerHTML=`<h2>${audio?'整課聽音卡片配對':'整課詞義卡片配對'}</h2><p class="hint">${audio?'先播放左側語音，再選右側對應漢字。':four(lesson)?'先選左側母語詞義，再選右側對應漢字。':'先選中文，再選對應詞義。'}配對正確後兩張卡片消失；配錯可繼續嘗試。</p><div class="matchsticky"><strong id="matchStatus">已完成 0／${group.length}</strong><span id="matchFeedback" role="status" aria-live="polite"></span><div class="bar"><div id="matchProgress" style="width:0%"></div></div></div><div class="matchgrid"><div><h3>${audio?"詞彙語音":four(lesson)?"母語詞義":"中文生詞"}</h3><div class="matchpool">${group.map((x,i)=>`<button class="matchcard" data-left="${i}">${audio?"🔊 語音 "+(i+1):h(four(lesson)?meaning(x):x.word)}</button>`).join('')}</div></div><div><h3>${four(lesson)?"中文生詞":"母語詞義"}</h3><div class="matchpool">${right.map((x,i)=>`<button class="matchcard" data-right="${i}">${h(four(lesson)?x.word:meaning(x))}</button>`).join('')}</div></div></div><button id="nextGroup" disabled>完成全部配對後繼續</button>`;
  const left=[...$('screen').querySelectorAll('[data-left]')],rb=[...$('screen').querySelectorAll('[data-right]')];
  group.forEach((x,i)=>{if(done.has(x.id))left[i].remove()});right.forEach((x,i)=>{if(done.has(x.id))rb[i].remove()});
  $('matchStatus').textContent=`已完成 ${done.size}／${group.length}｜錯誤 ${errors} 次`;
  $('matchProgress').style.width=100*done.size/group.length+'%';
- if(done.size===group.length){$('nextGroup').disabled=false;$('nextGroup').textContent='開始句子填空'}
+ if(done.size===group.length){$('nextGroup').disabled=false;$('nextGroup').textContent=(audio?'開始詞義配對':'開始句子填空')}
  function clear(){[...left,...rb].forEach(b=>b.classList.remove('selected','wrong'))}
  function feedback(t,correct){$('matchFeedback').textContent=t;$('matchFeedback').className=correct===true?'ok':correct===false?'bad':'hint'}
- left.forEach((b,i)=>b.onclick=()=>{if(done.has(group[i].id))return;clear();chosen=i;chosenAt=Date.now();b.classList.add('selected');feedback('請選擇「'+group[i].word+'」的詞義')});
+ left.forEach((b,i)=>b.onclick=()=>{if(done.has(group[i].id))return;clear();chosen=null;if(audio&&!playWord(group[i],'audio_play'))return;chosen=i;chosenAt=Date.now();b.classList.add('selected');feedback(four(lesson)?'請選擇對應漢字':'請選擇「'+group[i].word+'」的詞義')});
  rb.forEach((b,i)=>b.onclick=()=>{if(chosen===null||done.has(right[i].id))return;let x=group[chosen],y=right[i],correct=x.id===y.id;matchAttempt++;
   const n=(attempts.get(x.id)||0)+1;attempts.set(x.id,n);if(!correct)errorsByWord.set(x.id,(errorsByWord.get(x.id)||0)+1);
-  makeEvent('answer',{wordId:x.id,word:x.word,selected:meaning(y),selectedWordId:y.id,correct,questionType:'meaning_match',attempt:matchAttempt,wordAttempt:n,firstAttempt:n===1,wordErrorCount:errorsByWord.get(x.id)||0,matchOrder:correct?done.size+1:null,remainingPairs:group.length-done.size,groupSize:group.length,elapsedMatchMs:Date.now()-matchStarted,selectionLatencyMs:Date.now()-chosenAt});
+  makeEvent('answer',{wordId:x.id,word:x.word,selected:four(lesson)?y.word:meaning(y),selectedWordId:y.id,correct,questionType:audio?'audio_match':'meaning_match',attempt:matchAttempt,wordAttempt:n,firstAttempt:n===1,wordErrorCount:errorsByWord.get(x.id)||0,matchOrder:correct?done.size+1:null,remainingPairs:group.length-done.size,groupSize:group.length,elapsedMatchMs:Date.now()-matchStarted,selectionLatencyMs:Date.now()-chosenAt});
   clear();if(correct){done.add(x.id);left[chosen].remove();b.remove();feedback('配對正確！',true)}else{errors++;left[chosen].classList.add('wrong');b.classList.add('wrong');feedback('配對錯誤，請再試一次。',false)}chosen=null;keepMatch();
   $('matchStatus').textContent=`已完成 ${done.size}／${group.length}｜錯誤 ${errors} 次`;$('matchProgress').style.width=100*done.size/group.length+'%';
-  if(done.size===group.length){makeEvent('round_end',{correctCount:done.size,total:group.length,errorCount:errors,elapsedMatchMs:Date.now()-matchStarted});$('nextGroup').disabled=false;$('nextGroup').textContent='開始句子填空';feedback('全課配對完成！',true);$('nextGroup').focus()}});
- $('nextGroup').onclick=()=>{if(done.size!==group.length)return;makeEvent('stage_pass',{passedStage:'match'});phase=2;round=1;attempt=0;saveSnapshot();render();makeEvent('stage_start')};
+  if(done.size===group.length){makeEvent('round_end',{correctCount:done.size,total:group.length,errorCount:errors,elapsedMatchMs:Date.now()-matchStarted});$('nextGroup').disabled=false;$('nextGroup').textContent=(audio?'開始詞義配對':'開始句子填空');feedback('全課配對完成！',true);$('nextGroup').focus()}});
+ $('nextGroup').onclick=()=>{if(done.size!==group.length)return;makeEvent('stage_pass',{passedStage:audio?'audio':'match'});phase=audio?1:2;matchState=null;matchStarted=0;round=1;attempt=0;saveSnapshot();render();makeEvent('stage_start')};
 }
 const norm=v=>String(v||'').normalize('NFKC').replace(/[\s，。！？,.!?]/g,'');
 function classifyCloze(prompt,answer,allWords){const accepted=[prompt.word,...(prompt.accepted||[])];const correct=accepted.some(v=>norm(v)===norm(answer));const actual=correct?allWords.find(w=>norm(w.word)===norm(answer)):null;return {correct,actualWordId:actual?actual.id:null,actualWord:actual?actual.word:null};}
