@@ -1,0 +1,48 @@
+{
+  "schema": "vocab-research-1",
+  "id": "IT_E2E_20261220_COURSE",
+  "version": "v1",
+  "title": "系統驗收合成教材－非正式課程",
+  "book": "第一冊",
+  "lesson": "第一課：歡迎你來台灣！",
+  "appVersion": "0.3.11",
+  "backendProtocol": "supabase-v1",
+  "quizMode": "practice",
+  "availableAt": null,
+  "clozeGrading": "server",
+  "availableLanguages": [
+    "en",
+    "vi",
+    "id"
+  ],
+  "words": [
+    {
+      "id": "W83B456FD5B",
+      "word": "麥克風",
+      "pinyin": "mài kè fēng",
+      "meaning": "",
+      "meanings": {
+        "en": "microphone",
+        "vi": "micrô",
+        "id": "mikrofon"
+      },
+      "sentence": "老師用＿＿說話，大家聽得很清楚。",
+      "category": "supplement",
+      "source": "教師補充"
+    },
+    {
+      "id": "W4E98BB5388",
+      "word": "量角器",
+      "pinyin": "liáng jiǎo qì",
+      "meaning": "",
+      "meanings": {
+        "en": "protractor",
+        "vi": "thước đo góc",
+        "id": "busur derajat"
+      },
+      "sentence": "用＿＿量這個角的度數。",
+      "category": "supplement",
+      "source": "教師補充"
+    }
+  ]
+}
