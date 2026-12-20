@@ -108,11 +108,11 @@ def build_rows(lesson, parts, selected, supplementary, lessons):
     return rows
 
 
-def missing_fields(row):
+def missing_fields(row, vietnamese_only=False):
     fields = []
     if not clean(row.get("pinyin")):
         fields.append("拼音")
-    for lang, label in zip(LANGS, ("英語", "越南語", "印尼語")):
+    for lang, label in ([("vi","越南語")] if vietnamese_only else zip(LANGS, ("英語", "越南語", "印尼語"))):
         if not clean((row.get("meanings") or {}).get(lang)):
             fields.append(label)
     if not good_sentence(row.get("sentence"), clean(row.get("word"))):
