@@ -19,6 +19,12 @@ class MemoryStore:
 
     identity = ("https://issuer.test", "s")
 
+    def drafts(self):
+        return [{"name":name,"title":record["document"].get("meta",{}).get("title",""),
+                 "saved_date":"2026-12-20"} for (kind,name),record in self.docs.items() if kind=="draft"]
+
+    def four_stage_ready(self): return True
+
     def call(self, action, payload=None):
         if not self.permitted:
             raise PermissionError("此帳號沒有教師權限")
@@ -109,14 +115,14 @@ class TeacherTests(unittest.TestCase):
                                    {"word":"乙","pinyin":"yǐ","meanings":{"en":"second","vi":"two-vi","id":"two-id"}}]}]}
         with patch("streamlit.user",Claims(iss="https://issuer.test",sub="s")), patch("cloud_teacher.TeacherStore",return_value=store):
             app=self.teacher().run()
-            find(app.multiselect,"選擇本課生詞").set_value(["甲"]).run()
+            find(app.checkbox,"乙").uncheck().run()
             find(app.text_area,"補充生詞（每行一詞，也可用逗號分隔）").set_value("丙").run()
             find(app.button,"產生練習題").click().run()
             self.assertFalse(app.exception)
             self.assertEqual([w.value for w in app.text_input if w.label=="生詞"],["甲","丙"])
             self.assertEqual(find(app.text_input,"英語").value,"first")
             find(app.text_input,"英語").set_value("first revised")
-            find(app.multiselect,"追加本課未選教材生詞").set_value(["乙"]).run()
+            [w for w in app.checkbox if w.label=="乙"][-1].check().run()
             find(app.button,"自動產生追加詞題目").click().run()
             self.assertFalse(app.exception)
             self.assertEqual([w.value for w in app.text_input if w.label=="生詞"],["甲","丙","乙"])
@@ -146,7 +152,7 @@ class TeacherTests(unittest.TestCase):
             find(app.button, "儲存私人草稿").click().run()
             self.assertFalse(app.exception)
             app = self.teacher().run()
-            find(app.selectbox, "開啟私人草稿").select("synthetic").run()
+            find(app.selectbox, "開啟已儲存的課程草稿").select("synthetic").run()
             find(app.button, "開啟草稿").click().run()
             self.assertEqual(find(app.text_area, "其他可接受答案（選填，每行一個）").value, "第二")
             self.assertEqual(find(app.text_input, "越南語").value, "beta-vi")
