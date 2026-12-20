@@ -66,6 +66,7 @@ def accepted_answers(value):
 
 
 def validate_and_build(book,lesson,rows,meta,preview=False):
+    four_stage = meta.get("practiceStages") == "four_stage_v1"
     problems=[]; selected=[r for r in rows if r.get("included",True)]
     if not selected:problems.append('請至少勾選一個納入練習的生詞')
     id_=str(meta.get('id','')).strip(); version=str(meta.get('version','')).strip()
@@ -81,6 +82,8 @@ def validate_and_build(book,lesson,rows,meta,preview=False):
         if not isinstance(ml,dict): ml={}
         ml={lang:str(ml.get(lang) or '').strip() for lang in ('en','vi','id')}
         # 舊版 meaning 不明確對應哪一種母語，不擅自認定為英文，僅保留待教師指定。
+        if four_stage and not str(row.get("pinyin") or "").strip():problems.append(f'「{w}」缺少拼音')
+        if four_stage and not ml["vi"]:problems.append(f'「{w}」缺少越南語詞義')
         if not any(ml.values()):problems.append(f'「{w}」缺少三語詞義（至少需填一種語言）')
         for lang,val in ml.items():
             norm_val=re.sub(r"[\s，。！？,.!?]", "", unicodedata.normalize("NFKC",val))
@@ -92,14 +95,16 @@ def validate_and_build(book,lesson,rows,meta,preview=False):
         aliases=accepted_answers(row.get('accepted'))
         words.append({'id':stable_word_id(w),'word':w,'pinyin':str(row.get('pinyin') or '').strip(),'meaning':meaning,'meanings':ml,'sentence':sentence,'category':str(row.get('category') or 'textbook'),'accepted':aliases,'source':str(row.get('sources') or '')})
     # 逐種語言檢查整組配對的完整性；只有全課均有詞義的語言才供學生選擇。
-    available_langs=[lang for lang in ('en','vi','id') if all(w['meanings'][lang] for w in words)]
+    available_langs=[lang for lang in ('vi','en','id') if all(w['meanings'][lang] for w in words)]
     if words and not available_langs: problems.append('至少需有一種語言完成全課所有生詞的詞義，才能發布配對練習')
     if len({w['id'] for w in words})!=len(words):problems.append('詞彙 ID 衝突')
     if not meta.get('title'):problems.append('課程名稱不可空白')
     if problems and not preview:return problems,None,None
     public={'schema':SCHEMA,'id':id_,'version':version,'title':str(meta['title']),'book':lesson['冊'],'lesson':lesson['課'],'appVersion':APP_VERSION,'backendProtocol':BACKEND_PROTOCOL,'quizMode':'practice','availableAt':None,'clozeGrading':'server','availableLanguages':available_langs,'words':words if preview else [{k:v for k,v in x.items() if k!='accepted'} for x in words]}
+    if four_stage: public.update(practiceStages="four_stage_v1", appVersion="0.3.12")
     # The private registration payload retains reviewed aliases.
     private={'id':id_,'version':version,'title':str(meta['title']),'practiceOpenAt':meta.get('practiceOpenAt') or None,'delayedOpenAt':meta.get('delayedOpenAt') or None,'delayedCloseAt':meta.get('delayedCloseAt') or None,'words':[{'id':x['id'],'word':x['word'],'meaning':x['meaning'],'meanings':x['meanings'],'accepted':x['accepted'],'category':x['category']} for x in words]}
+    if four_stage: private["practiceStages"] = "four_stage_v1"
     for source, destination in zip(selected, private["words"]):
         pos = str(source.get("part_of_speech") or "").strip()
         if pos:
