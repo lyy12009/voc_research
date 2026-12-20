@@ -83,11 +83,52 @@ def imports(store):
                 st.success(f"已匯入修訂 {revision}")
 
 
+def test_draft(name):
+    return name.upper().startswith("IT_") or name.lower().startswith("oidc-qa-")
+
+
+def draft_labels(store, include_tests=False):
+    records = store.drafts()
+    labels = {"": "選擇已儲存課程"}
+    for record in records:
+        name = record["name"]
+        if test_draft(name) and not include_tests:
+            continue
+        title = str(record.get("title") or "").strip()
+        caption = " ".join(str(record.get(k) or "").strip() for k in ("book", "lesson")).strip()
+        date_label = record.get("saved_date") or "日期未記錄"
+        display = "｜".join(x for x in (caption, title, str(date_label)) if x) or name
+        labels[name] = ("【測試】" if test_draft(name) else "") + display + "（" + name + "）"
+    return labels
+
+
+def word_checklist(label, options, key, default=True):
+    st.markdown(f"**{label}**")
+    if not options:
+        st.caption("目前沒有可選生詞。")
+        return []
+    keys = {word: f"{key}_{hashlib.sha256(word.encode()).hexdigest()[:12]}" for word in options}
+    def set_all(value):
+        for widget_key in keys.values():
+            st.session_state[widget_key] = value
+    a, b = st.columns(2)
+    a.button("全選", key=key+"_all", on_click=set_all, args=(True,))
+    b.button("取消全選", key=key+"_none", on_click=set_all, args=(False,))
+    cols = st.columns(4)
+    chosen = []
+    for i, word in enumerate(options):
+        if cols[i % 4].checkbox(word, value=default, key=keys[word]):
+            chosen.append(word)
+    st.caption(f"已選 {len(chosen)}／{len(options)} 詞")
+    return chosen
+
+
 def draft_picker(store):
     book_context = None
-    left, right = st.columns([1, 2])
-    with left:
-        title = st.selectbox("開啟私人草稿", [""] + store.call("list", {"kind": "draft"}))
+    with st.expander("開啟已儲存的課程草稿", expanded=True):
+        include_tests = st.checkbox("顯示開發測試草稿", value=False)
+        labels = draft_labels(store, include_tests)
+        title = st.selectbox("開啟已儲存的課程草稿", list(labels), format_func=labels.get)
         if st.button("開啟草稿", disabled=not title):
             record = read_document(store, "draft", title)
             doc = record["document"]
@@ -98,38 +139,39 @@ def draft_picker(store):
                 doc = {**doc, "lesson": dict(zip(("冊", "課"), parts))}
             st.session_state["teacher_editor"] = (title, record["revision"], doc)
             st.session_state["teacher_editor_epoch"] = st.session_state.get("teacher_editor_epoch", 0) + 1
-    with right:
-        books = store.call("list", {"kind": "book"})
-        if books:
-            book = st.selectbox("教材", books)
-            record = read_document(store, "book", book)
-            lessons = record["document"]
-            book_context = (book, lessons)
-            volumes = list(dict.fromkeys(str(lesson["冊"]) for lesson in lessons))
-            volume = st.selectbox("冊次", volumes)
-            available = [lesson for lesson in lessons if str(lesson["冊"]) == volume]
-            index = st.selectbox("課次", list(range(len(available))), format_func=lambda i: str(available[i]["課"]))
-            lesson = available[index]
-            parts = st.multiselect("課文節次", TEXT_PARTS, default=list(TEXT_PARTS))
-            options = catalog_words(lesson, parts)
-            chooser_key = hashlib.sha256(json.dumps([book,volume,index,parts],ensure_ascii=False).encode()).hexdigest()[:12]
-            chosen = st.multiselect("選擇本課生詞", options, default=options,
-                                    key=f"teacher_vocab_selection_{chooser_key}")
-            extra = st.text_area("補充生詞（每行一詞，也可用逗號分隔）",
-                                 key=f"teacher_vocab_supplement_{chooser_key}")
-            st.caption("自動填入本課詞庫的拼音、詞義及可擷取的填空句；未知詞彙不捏造詞義或例句。")
-            if st.button("產生練習題", disabled=not chosen and not parse_words(extra)):
-                doc = new_draft(lesson, parts)
-                doc["rows"] = build_rows(lesson, parts, chosen, parse_words(extra), lessons)
-                doc["catalog_origin"] = {"book":book, "冊":lesson["冊"],"課":lesson["課"],"parts":parts}
-                if CATALOG_KEY in lesson:
-                    course = lesson.get("course_id") or f"B{volumes.index(volume)+1:02d}_L{index+1:02d}"
-                    doc["meta"].update({"id":"PILOT_"+course,"title":f"{volume} {lesson['課']}", "weekly_plan":True})
-                    doc["draft_label"] = "PILOT_"+course
-                st.session_state["teacher_editor"] = ("", 0, doc)
-                st.session_state["teacher_editor_epoch"] = st.session_state.get("teacher_editor_epoch", 0) + 1
-        else:
-            st.info("尚無私人教材庫。請至「教材庫維護」一次匯入教材庫 ZIP，之後即可下拉選課。")
+    books = store.call("list", {"kind": "book"})
+    if books:
+        book = st.selectbox("教材", books)
+        record = read_document(store, "book", book)
+        lessons = record["document"]
+        book_context = (book, lessons)
+        volumes = list(dict.fromkeys(str(lesson["冊"]) for lesson in lessons))
+        left, right = st.columns(2)
+        volume = left.selectbox("冊次", volumes)
+        available = [lesson for lesson in lessons if str(lesson["冊"]) == volume]
+        index = right.selectbox("課次", list(range(len(available))), format_func=lambda i: str(available[i]["課"]))
+        lesson = available[index]
+        parts = st.multiselect("課文節次", TEXT_PARTS, default=list(TEXT_PARTS))
+        options = catalog_words(lesson, parts)
+        chooser_key = hashlib.sha256(json.dumps([book,volume,index,parts],ensure_ascii=False).encode()).hexdigest()[:12]
+        chosen = word_checklist("選擇本課生詞", options, f"teacher_vocab_selection_{chooser_key}")
+        extra = st.text_area("補充生詞（每行一詞，也可用逗號分隔）",
+                             key=f"teacher_vocab_supplement_{chooser_key}")
+        st.caption("自動填入拼音、越南語優先的詞義及可擷取的填空句；缺漏由教師補充。")
+        if st.button("產生練習題", disabled=not chosen and not parse_words(extra)):
+            doc = new_draft(lesson, parts)
+            doc["rows"] = build_rows(lesson, parts, chosen, parse_words(extra), lessons)
+            doc["catalog_origin"] = {"book":book, "冊":lesson["冊"],"課":lesson["課"],"parts":parts}
+            if CATALOG_KEY in lesson:
+                course = lesson.get("course_id") or f"B{volumes.index(volume)+1:02d}_L{index+1:02d}"
+                doc["meta"].update({"id":"PILOT_"+course,"title":f"{volume} {lesson['課']}", "weekly_plan":True})
+                doc["draft_label"] = "PILOT_"+course
+            st.session_state["teacher_editor"] = ("", 0, doc)
+            st.session_state["teacher_editor_epoch"] = st.session_state.get("teacher_editor_epoch", 0) + 1
+    else:
+        st.info("尚無私人教材庫。請至「教材庫維護」一次匯入教材庫 ZIP，之後即可下拉選課。")
+    with st.expander("進階：建立非課本自編教材"):
+        st.caption("只用於不依教材庫從零製作自編詞彙；一般課程不需使用。")
         if st.button("建立空白草稿"):
             st.session_state["teacher_editor"] = ("", 0, new_draft({"冊": "", "課": ""}, []))
             st.session_state["teacher_editor_epoch"] = st.session_state.get("teacher_editor_epoch", 0) + 1
@@ -137,6 +179,8 @@ def draft_picker(store):
 
 
 def publish(store, settings, public, private):
+    if public.get("practiceStages") == "four_stage_v1" and not store.four_stage_ready():
+        raise ValueError("四階段資料庫尚未完成升級，暫停發布以保護研究紀錄。")
     branch, config = validated_publication(settings)
     token = settings.get("github_token")
     if not token:
@@ -172,6 +216,11 @@ def editor(store, settings):
     name = input_text("草稿名稱", document.get("draft_label") or previous_name, "name")
     lesson = {field: input_text(field, document["lesson"].get(field), field) for field in ("冊", "課")}
     meta = {**document["meta"]}
+    if meta.get("practiceStages") != "four_stage_v1":
+        if st.checkbox("升級為四階段練習（新版本使用）", value=False, key=f"teacher_{epoch}_four_stage"):
+            meta["practiceStages"] = "four_stage_v1"
+    if meta.get("practiceStages") == "four_stage_v1":
+        st.caption("四階段：翻面字卡 → 語音與漢字配對 → 母語詞義配對 → 情境填空。越南語必填，其他語言選填。")
     labels = {"id": "課程 ID", "version": "教材版本", "title": "課程名稱"}
     for field, label in labels.items():
         meta[field] = input_text(label, meta.get(field), field)
@@ -206,7 +255,7 @@ def editor(store, settings):
             source = row.get("meanings")
             source = source if isinstance(source, dict) else {}
             row["meanings"] = {language: input_text(label, source.get(language), f"{index}_{language}")
-                               for language, label in (("en", "英語"), ("vi", "越南語"), ("id", "印尼語"))}
+                               for language, label in (("vi", "越南語"), ("en", "英語"), ("id", "印尼語"))}
             categories = list(CATEGORIES)[:-1]
             stored_category = row.get("category") or "unknown"
             if stored_category not in categories:
@@ -243,8 +292,7 @@ def editor(store, settings):
     existing_words = {row.get("word") for row in rows}
     remaining = [word for word in catalog_words(source_lesson) if word not in existing_words]
     with st.expander("追加已教教材詞／補充詞"):
-        additional = st.multiselect("追加本課未選教材生詞", remaining,
-                                   key=f"teacher_{epoch}_additional")
+        additional = word_checklist("追加本課未選教材生詞", remaining, f"teacher_{epoch}_additional", default=False)
         new_supplements = st.text_area("追加補充生詞（每行一詞）", key=f"teacher_{epoch}_extra")
         if st.button("自動產生追加詞題目", disabled=not additional and not parse_words(new_supplements)):
             added = build_rows(source_lesson, TEXT_PARTS, additional, parse_words(new_supplements), source_lessons)
@@ -262,7 +310,7 @@ def editor(store, settings):
             st.session_state["teacher_editor_epoch"] = epoch + 1
             st.rerun()
     selected = [r for r in rows if r.get("included",True)]
-    need_review = [(r,missing_fields(r)) for r in selected]
+    need_review = [(r,missing_fields(r, vietnamese_only=meta.get("practiceStages") == "four_stage_v1")) for r in selected]
     if selected:
         st.subheader("自動產生的練習題")
         st.dataframe([{"生詞":r["word"],"拼音":r.get("pinyin",""),"英語":r["meanings"].get("en",""),
@@ -273,7 +321,7 @@ def editor(store, settings):
         missing_count=sum(bool(missing) for _,missing in need_review)
         if missing_count:
             st.warning(f"有 {missing_count} 個生詞尚有缺漏欄位，請展開該詞補充或校對。")
-        st.caption("字卡及詞義配對由詞庫直接生成；填空句取自本課。拼音及三語詞義為候選，發布前請審閱。")
+        st.caption("字卡、語音配對及詞義配對由生詞生成；填空句取自本課。越南語優先，其他語言選填；拼音及詞義請核對。")
     if st.button("儲存私人草稿"):
         saved = save_document(store, "draft", name, updated, revision if name == previous_name else 0)
         st.session_state["teacher_editor"] = (name, saved, updated)
@@ -286,8 +334,8 @@ def editor(store, settings):
         pending = pending_rows(rows)
         if pending:
             st.info(f"尚有 {len(pending)} 個納入詞未指定實際授課日；先不列入每日練習。週五及後續測驗發布前請確認，未教到的詞可取消納入。")
-        previous_candidates = [""] + [item for item in store.call("list", {"kind":"draft"}) if item != name]
-        previous = st.selectbox("上一課草稿（選填，檢視本週新舊詞總量）", previous_candidates,
+        previous_labels = {k:v for k,v in draft_labels(store).items() if k != name}
+        previous = st.selectbox("上一課草稿（選填，檢視本週新舊詞總量）", list(previous_labels), format_func=previous_labels.get,
                                 key=f"teacher_{epoch}_previous")
         if previous:
             prev = read_document(store, "draft", previous)["document"]
