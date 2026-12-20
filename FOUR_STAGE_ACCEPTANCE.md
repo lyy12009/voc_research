@@ -9,3 +9,8 @@
 - 此分支包含程式及合成驗證資料的產生器，不含正式學生名單、教材原文、真實研究事件、金鑰或密碼。
 - 測試：Python unittest、npm run test:db、npm run test:browser（需設定 VOCAB_E2E_CHROME）、npm run test:study（測試環境需 openpyxl）。
 - 390px viewport 模擬行動裝置與模擬 speechSynthesis；需補實體 Android/iOS 音訊、實際雲端遷移與發布端對端、班級實際同時連線驗收。不能由合成測試推論學生 20 分鐘內一定完成。
+
+## 雲端部署紀錄
+- 009 遷移：Supabase SQL Editor 回報成功，四階段 readiness、草稿目錄及 RPC capability 均已確認；升級前後六類資料筆數一致。
+- GitHub Pages：新版四階段學生資產已載入，既有課程清單仍可讀取。
+- 教師端原始碼已快轉到驗收版本；Streamlit 執行中的介面仍需確認同步完成。正式手機及整班壓力測試仍待執行。
