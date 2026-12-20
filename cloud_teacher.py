@@ -63,6 +63,12 @@ class TeacherStore:
     def call(self, action, payload=None):
         return self._query("select vocab_teacher.request(%s, %s, %s, %s)", (action,), payload)
 
+    def drafts(self):
+        return self._query("select vocab_teacher.draft_catalog(%s, %s, %s)", (), {})
+
+    def four_stage_ready(self):
+        return self._query("select vocab_teacher.four_stage_ready(%s, %s, %s)", (), {})
+
     def research(self, filters):
         return self._query("select vocab_teacher.research(%s, %s, %s)", (), filters)
 
@@ -152,7 +158,7 @@ def read_import(raw, kind):
 
 def new_draft(lesson, parts):
     return {"lesson": {"冊": lesson["冊"], "課": lesson["課"]}, "rows": unique_words(lesson, parts),
-            "meta": {"id": "", "version": "v1", "title": ""}}
+            "meta": {"id": "", "version": "v1", "title": "", "practiceStages": "four_stage_v1"}}
 
 
 def validated_publication(settings):
