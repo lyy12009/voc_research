@@ -1,0 +1,48 @@
+{
+  "schema": "vocab-research-1",
+  "id": "IT_E2E4_20261220_COURSE",
+  "version": "v1",
+  "title": "【合成驗收】四階段測試（非正式課程）",
+  "book": "第一冊",
+  "lesson": "第一課：歡迎你來台灣！",
+  "appVersion": "0.3.12",
+  "backendProtocol": "supabase-v1",
+  "quizMode": "practice",
+  "availableAt": null,
+  "clozeGrading": "server",
+  "availableLanguages": [
+    "vi",
+    "en"
+  ],
+  "words": [
+    {
+      "id": "W7E005BA311",
+      "word": "茶",
+      "pinyin": "chá",
+      "meaning": "",
+      "meanings": {
+        "en": "tea",
+        "vi": "trà",
+        "id": "teh"
+      },
+      "sentence": "請喝＿＿。",
+      "category": "textbook",
+      "source": "對話2"
+    },
+    {
+      "id": "W4E98BB5388",
+      "word": "量角器",
+      "pinyin": "liáng jiǎo qì",
+      "meaning": "",
+      "meanings": {
+        "en": "protractor",
+        "vi": "thước đo góc",
+        "id": ""
+      },
+      "sentence": "我用＿＿量角度。",
+      "category": "supplement",
+      "source": "教師補充"
+    }
+  ],
+  "practiceStages": "four_stage_v1"
+}
