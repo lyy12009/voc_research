@@ -14,6 +14,7 @@ from core import TEXT_PARTS, accepted_answers, sentence_candidates, validate_and
 from preview import preview_html
 from research_metrics import CATEGORIES
 from research_ui import render as research_workspace
+from local_teacher import LocalTeacherStore, SESSION_KEY, login as local_login, logout as local_logout, practice_records
 from weekly_plan import pending_rows, DAYS, SLOTS, build_scheduled, schedule_summary, slot_date, week4_range
 from vocab_catalog import CATALOG_KEY, build_rows, catalog_words, missing_fields, parse_words
 
@@ -30,8 +31,36 @@ def controls():
         st.stop()
 
     if not st.user.is_logged_in:
-        st.button("教師登入", on_click=lambda: st.login())
+        token = st.session_state.get(SESSION_KEY)
+        if token:
+            try:
+                store = LocalTeacherStore(settings, token)
+            except (PermissionError, RuntimeError) as error:
+                st.session_state.pop(SESSION_KEY, None)
+                for key in list(st.session_state):
+                    if key.startswith("teacher_"):
+                        del st.session_state[key]
+                st.warning("教師帳號登入已失效，請重新登入。")
+            else:
+                identity = ("local", store.profile["username"])
+                if st.session_state.get("teacher_identity") != identity:
+                    for key in list(st.session_state):
+                        if key.startswith("teacher_"):
+                            del st.session_state[key]
+                    st.session_state["teacher_identity"] = identity
+                st.sidebar.caption(f"出題教師：{store.profile['username']}")
+                if st.sidebar.button("教師帳號登出"):
+                    local_logout(store)
+                return settings, store, True
+        local_login(settings)
+        st.button("教師登入", on_click=lambda: st.login(), help="原有 Google 教師／管理者登入")
         st.stop()
+    old_token = st.session_state.pop(SESSION_KEY, None)
+    if old_token:
+        try:
+            LocalTeacherStore(settings, old_token).call("logout")
+        except (PermissionError, RuntimeError):
+            pass
     st.sidebar.button("教師登出", on_click=st.logout)
     try:
         identity = principal(st.user, settings.get("issuer"))
@@ -410,9 +439,12 @@ def management(store, settings):
 
 settings, store, question_only = controls()
 pages = {"建立練習題": editor}
-if not question_only:
-    pages.update({"學生與研究紀錄": management, "研究資料與分析": research_workspace})
-pages["教材庫維護"] = imports
+if isinstance(store, LocalTeacherStore):
+    pages["學生練習紀錄"] = practice_records
+else:
+    if not question_only:
+        pages.update({"學生與研究紀錄": management, "研究資料與分析": research_workspace})
+    pages["教材庫維護"] = imports
 for tab, operation in zip(st.tabs(list(pages)), pages.values()):
     with tab:
         try:

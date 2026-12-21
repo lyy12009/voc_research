@@ -38,6 +38,44 @@ def parse_students(raw):
         raise ValueError("請使用 Excel 匯出的 UTF-8 CSV") from None
 
 
+def local_teachers(store):
+    st.subheader("教師帳號（非 Google 登入）")
+    saved = store.local_admin("list")
+    available_classes = saved["classes"]
+    with st.form("local_teacher_create", clear_on_submit=True):
+        codes = st.text_area("教師帳號（每行一個）")
+        classes = st.multiselect("可查看學生練習紀錄的班級", available_classes)
+        st.caption("初始密碼為帳號本身。帳號建立後預設停用；管理者須產生一次性啟用碼，教師首次啟用必須修改密碼。")
+        if st.form_submit_button("建立教師帳號"):
+            users = [part.strip().lower() for part in re.split(r"[\s,，]+", codes) if part.strip()]
+            if not users or not classes:
+                raise ValueError("請輸入教師帳號並指定班級")
+            result = store.local_admin("create", {"usernames": users, "classes": classes})
+            st.success(f"已建立 {result} 位教師帳號，尚未啟用。")
+            saved = store.local_admin("list")
+    teachers = saved["teachers"]
+    if not teachers:
+        st.info("尚未建立帳密登入教師。")
+        return
+    st.dataframe([{
+        "教師帳號": row["username"], "授權班級": "、".join(row["classes"]),
+        "狀態": ("已啟用" if not row["needs_activation"] else "待首次啟用") if row["enabled"] else "停用",
+    } for row in teachers], hide_index=True)
+    selected = st.selectbox("教師帳號管理", [row["username"] for row in teachers])
+    with st.form("local_teacher_activation"):
+        confirmed = st.checkbox("確認啟用／重設初始密碼（既有工作階段失效）")
+        if st.form_submit_button("產生一次性啟用碼"):
+            if not confirmed:
+                raise ValueError("請確認啟用／重設")
+            result = store.local_admin("prepare_activation", {"username": selected})
+            st.success(f"{selected} 的一次性啟用碼（48小時有效），請私下交給該教師。")
+            st.code(result["activation_code"])
+    if st.button("停用所選教師帳號"):
+        store.local_admin("disable", {"username": selected})
+        st.success(f"{selected} 已停用，現有登入已失效。")
+        st.rerun()
+
+
 def render():
     st.title("私人帳號管理")
     try:
@@ -81,6 +119,10 @@ def render():
                     raise ValueError("請確認初始密碼設定")
                 n = store.accounts("import_students", {"students":parse_school_ids(class_name, school_ids)})
                 st.success(f"已建立 {n} 位學生帳號")
+        try:
+            local_teachers(store)
+        except (ValueError, RuntimeError, PermissionError) as error:
+            st.error(str(error))
         accounts = store.accounts("list")
         st.subheader("出題教師")
         st.dataframe(accounts["teachers"], hide_index=True)

@@ -60,6 +60,9 @@ class TeacherStore:
     def accounts(self, operation, payload=None):
         return self._query("select vocab_teacher.manage_accounts(%s, %s, %s, %s)", (operation,), payload)
 
+    def local_admin(self, operation, payload=None):
+        return self._query("select vocab_teacher.local_teacher_admin(%s, %s, %s, %s)", (operation,), payload)
+
     def call(self, action, payload=None):
         return self._query("select vocab_teacher.request(%s, %s, %s, %s)", (action,), payload)
 
@@ -103,6 +106,10 @@ class TeacherStore:
         except psycopg.Error as error:
             messages = {
                 "teacher_denied": "此帳號沒有教師權限",
+                "teacher_account_exists": "有教師帳號已存在，整批未建立，既有帳號不變",
+                "invalid_teacher_account": "教師帳號格式或數量不符（8–32 字元、小寫英數及底線或連字號）",
+                "invalid_teacher_class": "請選擇管理者所屬的有效班級",
+                "invalid_teacher_date": "請選擇最多31天的日期範圍",
                 "student_already_exists": "有學號已存在，整批未匯入，既有密碼保持不變",
                 "invalid_student_file": "學生欄位格式或筆數不符",
                 "invalid_invite": "請輸入有效 Google 電子郵件",
