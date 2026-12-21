@@ -2,9 +2,18 @@ import io, unittest
 from zipfile import ZipFile
 from spacing_metrics import cross_day_first, spacing_bands, course_time_retention, time_bands
 from research_ui import export_zip
+from local_teacher import recommendation
 from test_delayed import event
 
 class SpacingTests(unittest.TestCase):
+    def test_review_advice_coverage_and_class_denominator(self):
+        row={"paired_n":18,"paired_correct":17,"cloze_n":18,"cloze_correct":17}
+        self.assertEqual(recommendation(row,18)[1],"週一")
+        self.assertEqual(recommendation(row|{"cloze_correct":12,"paired_n":0},18)[1],"週四或週五")
+        self.assertEqual(recommendation(row|{"paired_n":17,"paired_correct":16},18)[1],"週二或週三")
+        self.assertEqual(recommendation(row|{"cloze_n":3,"cloze_correct":3,"paired_n":3,"paired_correct":3},18)[0],"資料不足，先保留")
+        self.assertEqual(recommendation(row|{"paired_n":2,"paired_correct":2},18)[0],"資料不足，先保留")
+
     def test_streak_and_gap_not_same_day_retries(self):
         a=event("a","2026-11-01",1,True,True)|{"first_attempt":"true"}
         b=event("b","2026-11-03",1,False,False)|{"first_attempt":"true"}

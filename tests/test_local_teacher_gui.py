@@ -90,13 +90,15 @@ class LocalTeacherGUI(unittest.TestCase):
             self.assertFalse(app.exception)
             result=app.dataframe[0].value.iloc[0]
             self.assertEqual(result["生詞"],"甲")
-            self.assertEqual(result["最近填空首答"],"9/12（75%）")
-            self.assertEqual(result["有作答人數"],15)
-            self.assertEqual(result["累計錯誤次數"],8)
-            self.assertEqual(result["近兩日皆首答正確"],"8/9")
-            self.assertEqual(result["平均填空間隔（日）"],1.5)
-            self.assertEqual(result["複習參考"],"資料不足／先保留")
-            self.assertEqual(app.dataframe[1].value.iloc[0]["首答正確人數"],9)
+            self.assertEqual(result["最近填空一次答對"],"9/12（75%）")
+            detail=app.dataframe[1].value.iloc[0]
+            self.assertEqual(detail["有作答人數"],15)
+            self.assertEqual(detail["累計錯誤次數"],8)
+            self.assertEqual(result["兩個練習日皆一次答對"],"8/9（89%）")
+            self.assertEqual(detail["平均填空間隔（日）"],1.5)
+            self.assertEqual(result["複習建議"],"資料不足，先保留")
+            self.assertEqual(result["建議第二週保留至"],"週五（待補足紀錄）")
+            self.assertEqual(app.dataframe[2].value.iloc[0]["一次答對人數"],9)
             review_requests=[r for r in backend.requests if "local_teacher_review" in r[0]]
             self.assertEqual(review_requests[-1][2]["class_name"],"A")
             self.assertEqual(review_requests[-1][2]["course_id"],"fixture")
