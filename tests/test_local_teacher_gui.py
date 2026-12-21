@@ -19,6 +19,13 @@ class LocalBackend:
         if 'local_teacher_auth' in statement:
             return {"ok":True,"token":"test-local-token"} if payload.get("password")=="SyntheticPass12" else {"ok":False,"error":"activation_required"}
         operation=arguments[0]
+        if 'local_teacher_review' in statement:
+            if operation=="courses": return [{"course_id":"fixture","last_day":"2026-12-21"}]
+            if operation=="summary": return {"class_size":18,"session_count":15,"truncated":False,"words":[
+                 {"word":"甲","word_id":"W1","respondents":15,"assigned_students":16,"cloze_n":12,"cloze_correct":9,
+                  "meaning_n":14,"meaning_correct":10,"audio_n":15,"audio_correct":13,"errors":8,
+                  "attempts":40,"latest_day":"2026-12-21"}]}
+            raise AssertionError(operation)
         if operation=="authorize": return {"username":"teacher01","classes":["A","Q"]}
         if operation in ("list","draft_catalog"): return []
         if operation=="practice":
@@ -67,6 +74,27 @@ class LocalTeacherGUI(unittest.TestCase):
             self.assertEqual(app.dataframe[1].value.iloc[0]["作答"],"錯")
             find(app.button,"教師帳號登出").click().run()
             self.assertFalse(app.tabs)
+
+    def test_word_review_uses_saved_class_filter_and_explicit_course(self):
+        backend=LocalBackend()
+        with patch("streamlit.user",Claims()),patch("local_teacher.TeacherStore",return_value=backend):
+            app=self.app("teacher_app.py").run()
+            find(app.text_input,"教師帳號").set_value("teacher01")
+            find(app.text_input,"教師密碼").set_value("SyntheticPass12")
+            find(app.button,"教師帳密登入").click().run()
+            find(app.selectbox,"分析班級").select("A")
+            find(app.button,"載入可分析課程").click().run()
+            find(app.selectbox,"分析課程 ID").select("fixture")
+            find(app.button,"查看生詞學習歷程").click().run()
+            self.assertFalse(app.exception)
+            result=app.dataframe[0].value.iloc[0]
+            self.assertEqual(result["生詞"],"甲")
+            self.assertEqual(result["最近填空首答"],"9/12（75%）")
+            self.assertEqual(result["有作答人數"],15)
+            self.assertEqual(result["累計錯誤次數"],8)
+            review_requests=[r for r in backend.requests if "local_teacher_review" in r[0]]
+            self.assertEqual(review_requests[-1][2]["class_name"],"A")
+            self.assertEqual(review_requests[-1][2]["course_id"],"fixture")
 
     def test_admin_creates_disabled_accounts(self):
         operator=OperatorBackend()

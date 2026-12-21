@@ -33,6 +33,9 @@ class LocalTeacherStore:
     def call(self, action, payload=None):
         return self._store._query("select vocab_teacher.local_teacher_request(%s, %s, %s)", (action,), payload)
 
+    def review(self, action, payload=None):
+        return self._store._query("select vocab_teacher.local_teacher_review(%s, %s, %s)", (action,), payload)
+
     def drafts(self):
         return self.call("draft_catalog")
 
@@ -90,6 +93,61 @@ def logout(store):
     st.rerun()
 
 
+def word_review(store, classes, today):
+    st.subheader("生詞學習歷程與複習決策")
+    st.caption("選擇班級及日期，再選已開始練習的課程。以每位學生最近一次有首答紀錄的成績判斷熟悉程度，而非重複至全對的最終結果。統計不會改動複習排程。")
+    with st.form("teacher_review_scope"):
+        group = st.selectbox("分析班級", classes)
+        start = st.date_input("歷程起始日期", today-timedelta(days=6))
+        end = st.date_input("歷程結束日期", today)
+        if st.form_submit_button("載入可分析課程"):
+            for key in ("teacher_review_courses", "teacher_review_result", "teacher_review_course"):
+                st.session_state.pop(key, None)
+            if end < start or (end-start).days > 30:
+                st.error("請選擇最多31天的日期範圍。")
+            else:
+                scope = {"class_name": group, "date_from": str(start), "date_to": str(end)}
+                courses = store.review("courses", scope)
+                st.session_state["teacher_review_courses"] = (scope, courses)
+    saved = st.session_state.get("teacher_review_courses")
+    if not saved:
+        return
+    scope, courses = saved
+    st.caption(f"已查詢範圍：{scope['class_name']}，{scope['date_from']} 至 {scope['date_to']}")
+    if not courses:
+        st.info("此班在這段期間尚無練習工作階段。")
+        return
+    selected = st.selectbox("分析課程 ID", [c["course_id"] for c in courses], key="teacher_review_course")
+    if st.button("查看生詞學習歷程"):
+        st.session_state.pop("teacher_review_result", None)
+        st.session_state["teacher_review_result"] = (selected, store.review("summary", {**scope, "course_id": selected}))
+    saved_result = st.session_state.get("teacher_review_result")
+    if not saved_result or saved_result[0] != selected:
+        return
+    result = saved_result[1]
+    records = result.get("words", [])
+    st.caption(f"班級帳號數：{result['class_size']} 人；已開始練習：{result['session_count']} 個工作階段")
+    if result.get("truncated"):
+        st.warning("目前顯示前500個生詞；請縮短日期範圍。")
+    if not records:
+        st.info("此課尚無可分析的詞彙。")
+        return
+    def score(row, stage):
+        n = row[stage+"_n"]
+        return f"{row[stage+'_correct']}/{n}（{row[stage+'_correct']/n:.0%}）" if n else "無首答資料"
+    st.dataframe([{
+        "生詞": row["word"], "有作答人數": row["respondents"],
+        "題組涵蓋人數": row["assigned_students"],
+        "最近填空首答": score(row, "cloze"),
+        "最近詞義首答": score(row, "meaning"),
+        "最近聽音首答": score(row, "audio"),
+        "累計錯誤次數": row["errors"], "累計判分作答次數": row["attempts"],
+        "最近作答日": row["latest_day"],
+    } for row in records], hide_index=True)
+    st.caption("首答＝該學生在查詢期間最近一次有標記的首答（各題型分開）；正確人數／有首答資料的人數。無首答資料不代表錯誤或熟悉。題組涵蓋人數指已開始工作階段的學生中、版本包含該詞的人數。累計錯誤及判分作答次數包含重試。請同時考慮班級人數、作答涵蓋率及首答表現。")
+    st.info("若大部分學生已能直接提取該詞，可回到該課草稿，將「第二週保留至」提前；錯誤多或資料不足的詞宜保留較久。已發布的版本不會被改寫。")
+
+
 def practice_records(store, settings):
     st.header("學生練習紀錄")
     classes = store.profile.get("classes", [])
@@ -97,6 +155,9 @@ def practice_records(store, settings):
         st.info("尚未指定可查看班級。請聯絡管理者。")
         return
     today = datetime.now(ZoneInfo("Asia/Taipei")).date()
+    word_review(store, classes, today)
+    st.divider()
+    st.subheader("個別練習與作答明細")
     st.caption("僅顯示您被授權班級的日常練習。此頁不能建立學生、調整延宕測驗或匯出完整研究資料。")
     with st.form("teacher_local_practice_filter"):
         selected_class = st.selectbox("班級", [""] + classes, format_func=lambda x: x or "全部授權班級")

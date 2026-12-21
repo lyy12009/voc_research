@@ -104,6 +104,16 @@ class TeacherTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual([w.value for w in app.selectbox if w.label=="實際授課日"],[1,1,None])
             self.assertEqual([w.value for w in app.selectbox if w.label=="第二週保留至"],[0,0,0])
+            find(app.multiselect,"批次選擇要調整複習的生詞").set_value([0,1]).run()
+            find(app.selectbox,"這批生詞第二週保留至").select(3).run()
+            find(app.button,"批次指定複習保留日").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual([w.value for w in app.selectbox if w.label=="第二週保留至"],[3,3,0])
+            find(app.multiselect,"批次選擇要調整複習的生詞").set_value([1]).run()
+            find(app.selectbox,"這批生詞第二週保留至").select(0).run()
+            find(app.button,"批次指定複習保留日").click().run()
+            self.assertEqual([w.value for w in app.selectbox if w.label=="第二週保留至"],[3,0,0])
+            self.assertEqual([w.value for w in app.selectbox if w.label=="實際授課日"],[1,1,None])
 
     def test_vocab_picker_and_append_preserves_teacher_edits(self):
         class Claims(dict):

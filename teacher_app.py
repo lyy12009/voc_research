@@ -274,6 +274,18 @@ def editor(store, settings):
                 st.session_state[f"teacher_{epoch}_{i}_intro"] = taught_day
         st.button("批次指定授課日", on_click=assign_intro, disabled=not chosen,
             key=f"teacher_{epoch}_bulk_assign_intro")
+        with st.expander("批次調整第二週複習保留日"):
+            st.caption("依班級生詞學習歷程選詞；全部已教詞在第二週週一出現，之後由教師逐日刪減。這只調整尚未發布的複習版本，不刪除生詞或既有作答資料。")
+            review_words = st.multiselect("批次選擇要調整複習的生詞", options,
+                format_func=lambda i: f"{i+1}｜{document['rows'][i].get('word', '') or '未命名補充詞'}",
+                key=f"teacher_{epoch}_bulk_review_words")
+            review_day = st.selectbox("這批生詞第二週保留至", range(5), format_func=lambda i: DAYS[i],
+                key=f"teacher_{epoch}_bulk_review_day")
+            def assign_review():
+                for i in review_words:
+                    st.session_state[f"teacher_{epoch}_{i}_review"] = review_day
+            st.button("批次指定複習保留日", on_click=assign_review, disabled=not review_words,
+                key=f"teacher_{epoch}_bulk_assign_review")
     rows = []
     for index, original in enumerate(document["rows"]):
         with st.expander(f"生詞 {index + 1} {original.get('word', '')}"):
