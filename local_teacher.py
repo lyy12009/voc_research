@@ -95,7 +95,7 @@ def logout(store):
 
 def word_review(store, classes, today):
     st.subheader("生詞學習歷程與複習決策")
-    st.caption("選擇班級及日期，再選已開始練習的課程。以每位學生最近一次有首答紀錄的成績判斷熟悉程度，而非重複至全對的最終結果。統計不會改動複習排程。")
+    st.caption("選擇班級及日期，再選已開始練習的課程。以每位學生最近一次有首答紀錄的成績判斷熟悉程度，而非重複至全對的最終結果。另檢視不同練習日的填空首答，以免同日重試造成熟悉程度高估。統計不會改動複習排程。")
     with st.form("teacher_review_scope"):
         group = st.selectbox("分析班級", classes)
         start = st.date_input("歷程起始日期", today-timedelta(days=6))
@@ -135,8 +135,26 @@ def word_review(store, classes, today):
     def score(row, stage):
         n = row[stage+"_n"]
         return f"{row[stage+'_correct']}/{n}（{row[stage+'_correct']/n:.0%}）" if n else "無首答資料"
+    def recommendation(row):
+        size = result["class_size"]
+        paired = row.get("paired_n", 0)
+        both = row.get("paired_correct", 0)
+        latest = row["cloze_n"]
+        # Conservative class-size denominators; missing records are not counted as errors.
+        if not size or paired < .8 * size or latest < .8 * size:
+            return "資料不足／先保留"
+        if both >= .9 * size and row["cloze_correct"] >= .9 * size:
+            return "可優先減量"
+        if row["cloze_correct"] / latest < .7:
+            return "宜延長複習"
+        return "教師評估"
     st.dataframe([{
-        "生詞": row["word"], "有作答人數": row["respondents"],
+        "生詞": row["word"], "複習參考": recommendation(row),
+        "近兩日皆首答正確": f"{row.get('paired_correct',0)}/{row.get('paired_n',0)}" if row.get("paired_n") else "資料不足",
+        "兩日首答資料人數": row.get("paired_n",0),
+        "連續至少3練習日首答正確人數": row.get("streak3_n",0),
+        "平均填空間隔（日）": row.get("mean_gap_days"),
+        "間隔筆數": row.get("gap_n",0), "有作答人數": row["respondents"],
         "題組涵蓋人數": row["assigned_students"],
         "最近填空首答": score(row, "cloze"),
         "最近詞義首答": score(row, "meaning"),
@@ -144,8 +162,21 @@ def word_review(store, classes, today):
         "累計錯誤次數": row["errors"], "累計判分作答次數": row["attempts"],
         "最近作答日": row["latest_day"],
     } for row in records], hide_index=True)
-    st.caption("首答＝該學生在查詢期間最近一次有標記的首答（各題型分開）；正確人數／有首答資料的人數。無首答資料不代表錯誤或熟悉。題組涵蓋人數指已開始工作階段的學生中、版本包含該詞的人數。累計錯誤及判分作答次數包含重試。請同時考慮班級人數、作答涵蓋率及首答表現。")
+    st.caption("首答＝該學生在查詢期間最近一次有標記的首答（各題型分開，且可能已先做字卡或其他題型）；正確人數／有首答資料的人數。無首答資料不代表錯誤或熟悉。題組涵蓋人數指已開始工作階段的學生中、版本包含該詞的人數。累計錯誤及判分作答次數包含重試。請同時考慮班級人數、作答涵蓋率及首答表現。")
+    st.caption("近兩日＝每位學生最近兩個已開始且版本含此詞的練習日（不必相鄰日曆日）；須各有唯一明確標記的填空首答。缺漏或有歧義的首答會中斷連續紀錄；完全未開始的日期無法判定。平均間隔以實際有判分填空的相鄰日期差計算，不將同日重試重算為一天。")
+    st.caption("複習參考（先導研究暫定門檻）：兩日與最近首答資料各須涵蓋至少全班80%；兩日均正確及最近首答正確者皆達全班90%可優先減量；其餘若最近有首答者正確率低於70%宜延長，其餘由教師評估。這不是自動排程，亦不是長期記憶判定。")
+    with st.expander("按生詞查看逐日首答趨勢"):
+        by_id = {row["word_id"]:row for row in records}
+        chosen = st.selectbox("趨勢生詞", list(by_id), format_func=lambda x: by_id[x]["word"])
+        trend=by_id[chosen].get("trend", [])
+        if trend:
+            st.dataframe([{"練習日期":d["day"],"開始且題組含詞人數":d["started_n"],
+                "有明確填空首答人數":d["first_n"],"首答正確人數":d["first_correct"],
+                "首答正確率":f"{d['first_correct']/d['first_n']:.0%}" if d["first_n"] else "資料不足"} for d in trend],hide_index=True)
+        else:
+            st.info("尚無逐日趨勢。")
     st.info("若大部分學生已能直接提取該詞，可回到該課草稿，將「第二週保留至」提前；錯誤多或資料不足的詞宜保留較久。已發布的版本不會被改寫。")
+
 
 
 def practice_records(store, settings):

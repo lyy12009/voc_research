@@ -24,7 +24,8 @@ class LocalBackend:
             if operation=="summary": return {"class_size":18,"session_count":15,"truncated":False,"words":[
                  {"word":"甲","word_id":"W1","respondents":15,"assigned_students":16,"cloze_n":12,"cloze_correct":9,
                   "meaning_n":14,"meaning_correct":10,"audio_n":15,"audio_correct":13,"errors":8,
-                  "attempts":40,"latest_day":"2026-12-21"}]}
+                  "attempts":40,"latest_day":"2026-12-21","paired_n":9,"paired_correct":8,"streak3_n":4,"gap_n":12,"mean_gap_days":1.5,
+                  "trend":[{"day":"2026-12-21","started_n":16,"first_n":12,"first_correct":9}]}]}
             raise AssertionError(operation)
         if operation=="authorize": return {"username":"teacher01","classes":["A","Q"]}
         if operation in ("list","draft_catalog"): return []
@@ -92,6 +93,10 @@ class LocalTeacherGUI(unittest.TestCase):
             self.assertEqual(result["最近填空首答"],"9/12（75%）")
             self.assertEqual(result["有作答人數"],15)
             self.assertEqual(result["累計錯誤次數"],8)
+            self.assertEqual(result["近兩日皆首答正確"],"8/9")
+            self.assertEqual(result["平均填空間隔（日）"],1.5)
+            self.assertEqual(result["複習參考"],"資料不足／先保留")
+            self.assertEqual(app.dataframe[1].value.iloc[0]["首答正確人數"],9)
             review_requests=[r for r in backend.requests if "local_teacher_review" in r[0]]
             self.assertEqual(review_requests[-1][2]["class_name"],"A")
             self.assertEqual(review_requests[-1][2]["course_id"],"fixture")

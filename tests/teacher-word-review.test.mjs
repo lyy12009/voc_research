@@ -83,6 +83,34 @@ test('unattempted and missing first-answer data remain distinguishable',async()=
   assert.equal(no.session_count,0);assert.deepEqual(no.words,[]);
   assert.deepEqual(await review('courses',{...scope,date_from:'2026-12-19',date_to:'2026-12-19'}),[]);
 });
+test('cross-day evidence excludes same-day retries and breaks on missing or ambiguous firsts',async()=>{
+  const id='spacing-fixture';
+  await db.query('select vocab_private.register_course($1)',[{id,version:'v1',title:'合成',words:[...words,{id:'W3',word:'丙',meanings:{vi:'c'}}]}]);
+  const dates=['2026-12-10','2026-12-12','2026-12-15'];
+  for(const name of ['s-one','s-two']){
+    for(let k=0;k<dates.length;k++){
+      const sid=name+'-spacing-'+k;
+      await db.query("insert into vocab_private.daily(student_code,course_id,practice_date,course_version,session_id) values($1,$2,$3,'v1',$4)",[name,id,dates[k],sid]);
+      let count=0;
+      const ans=(word,first,correct)=>db.query('insert into vocab_private.events(event_id,session_id,correct_server,payload) values($1,$2,$3,$4)',[
+        sid+'-'+(++count),sid,correct,{action:'answer',wordId:word,questionType:'context_cloze',firstAttempt:first,sequence:count}]);
+      // one has three consecutive correct dates; two is wrong at first then retries.
+      await ans('W1',true,name==='s-one'||k!==2);
+      if(name==='s-two'&&k===2) await ans('W1',false,true);
+      // Missing middle-day explicit first prevents a three-day streak and paired eligibility.
+      await ans('W2',k===1?undefined:true,true);
+      if(k===2) { await ans('W3',true,true); await ans('W3',true,true); }
+      else await ans('W3',true,true);
+    }
+  }
+  const result=await review('summary',{class_name:'A',date_from:dates[0],date_to:dates[2],course_id:id});
+  const a=result.words.find(x=>x.word_id==='W1'),b=result.words.find(x=>x.word_id==='W2'),c=result.words.find(x=>x.word_id==='W3');
+  assert.deepEqual([a.paired_n,a.paired_correct,a.streak3_n,a.gap_n,Number(a.mean_gap_days)],[2,1,1,4,2.5]);
+  assert.deepEqual(a.trend.map(x=>[x.day,x.first_n,x.first_correct]),[[dates[0],2,2],[dates[1],2,2],[dates[2],2,1]]);
+  assert.deepEqual([b.paired_n,b.paired_correct,b.streak3_n],[0,0,0]);
+  assert.deepEqual([c.paired_n,c.paired_correct,c.streak3_n],[0,0,0]);
+  assert.equal(c.trend[2].first_n,0);
+});
 test('denies non-granted class, invalid date and expired or forged tokens',async()=>{
   await assert.rejects(review('summary',{...scope,class_name:'C',course_id:course}),/teacher_denied/);
   await assert.rejects(review('courses',{...scope,class_name:''}),/teacher_denied/);

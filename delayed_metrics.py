@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 from math import sqrt
 
 from research_metrics import grouped
+from spacing_metrics import cross_day_first
 
 
 def first_per_word(events):
@@ -109,7 +110,7 @@ def delayed_links(tests, answers, history):
         post_review = [e for e in all_lesson_practice if date.fromisoformat(e["practice_date"]) > planned_end] if scheduled else []
         first_day = [e for e in practice if days and e["practice_date"] == days[0].isoformat()]
         initial = first_per_word(cost_history).get((answer["student_code"], answer["word_id"]), {})
-        output.append(answer | initial | {
+        output.append(answer | initial | cross_day_first(practice) | {
             "end_date": start, "interim_practice_event_ids": known,
             "schedule_protocol": "week4" if scheduled else "legacy",
             "scheduled_delay_days": (date.fromisoformat(scheduled)-date.fromisoformat(start)).days if scheduled else None,
@@ -147,7 +148,7 @@ def retention_by_category(answers):
 
 def associations(rows):
     measures = ("actual_retention_days", "prior_retrievals", "prior_practice_days", "prior_average_gap_days",
-                "prior_observed_session_elapsed_seconds", "prior_error_rate", "initial_day_error_rate", "initial_acceptable",
+                "prior_observed_session_elapsed_seconds", "prior_latest_first_streak", "prior_latest_gap_days", "prior_error_rate", "initial_day_error_rate", "initial_acceptable",
                 "errors_before_first_correct", "retrievals_to_first_correct", "retrievals_to_first_target")
     output = []
     for (makeup, protocol), group in grouped(rows, ("is_makeup","schedule_protocol")).items():

@@ -3,6 +3,7 @@ from collections import defaultdict
 
 from delayed_metrics import associations, delayed_links, first_per_word, retention_by_category
 from research_metrics import category_stats, course_stats, card_stats
+from spacing_metrics import spacing_bands, course_time_retention, time_bands
 from study_analysis import acquisition_summary, attach_pos, daily_rounds, grouped_scores, index_pos
 
 
@@ -61,6 +62,7 @@ def build_study(store, query):
                (not query["category"] or r["category"] == query["category"])], pos)
     links = delayed_links(delayed["tests"], targets, history["events"])
     summary, curve = acquisition_summary(initial)
+    time_rows = course_time_retention(links, delayed["tests"], history["events"])
     complete = not (query["word"] or query["category"])
     tables = {
         "acquisition": [summary], "target_curve": curve,
@@ -69,8 +71,10 @@ def build_study(store, query):
         "category_delayed": retention_by_category(links),
         "pos_delayed": grouped_scores(links,"part_of_speech",delayed=True),
         "associations": associations(links),
+        "spacing_retention": spacing_bands(links),
+        "time_retention": time_bands(time_rows),
     }
     return {"events":events,"cards":card_stats(events),"words":words,"history":history["events"],"tests":delayed["tests"],
-            "links":links,"initial":initial,"tables":tables,
+            "links":links,"initial":initial,"tables":tables,"time_rows":time_rows,
             "rounds":daily_rounds(daily["sessions"],events,words,complete),
             "course":course_stats(daily["sessions"],events if complete else [])}

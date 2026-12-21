@@ -58,6 +58,8 @@ assert any(row["target_hit"] and row["prior_retrievals"]>1 for row in data["link
 assert all(row["delay_days"] is not None for row in data["links"])
 assert sum(row["answered_items"] for row in data["tables"]["category_delayed"]) == stored["items"]
 assert any(row["measure"] == "prior_retrievals" and row["paired_items"]>0 for row in data["tables"]["associations"])
+assert sum(r["items"] for r in data["tables"]["spacing_retention"] if r["measure"]=="prior_retrievals")==stored["items"]
+assert len(data["time_rows"])==len({(r["student_code"],r["course_id"]) for r in data["links"]})
 assert set(row["part_of_speech"] for row in data["tables"]["pos_practice"]) == {"名詞","動詞","形容詞","未標註"}
 assert set(row["類別"] for row in data["tables"]["category_practice"]) == {"教材基本生詞","主題生詞","教師臨時補充生詞"}
 
@@ -77,10 +79,10 @@ with patch("streamlit.user",Claims(iss="https://issuer.test",sub="s")),patch("cl
         assert not app.exception and not app.error
     assert app.get("download_button")
 
-archive_bytes=export_zip(data["links"], data["history"], data["tests"], data["tables"],data["initial"],data["rounds"],data["course"])
+archive_bytes=export_zip(data["links"], data["history"], data["tests"], data["tables"],data["initial"],data["rounds"],data["course"],data["cards"],data["time_rows"])
 with ZipFile(io.BytesIO(archive_bytes)) as archive:
     excel=load_workbook(io.BytesIO(archive.read("research.xlsx")),read_only=True,data_only=True)
-    for name in ("acquisition","target_curve","category_practice","pos_practice","category_delayed","pos_delayed","associations"):
+    for name in ("acquisition","target_curve","category_practice","pos_practice","category_delayed","pos_delayed","associations","spacing_retention","time_retention"):
         rows=list(csv.DictReader(io.StringIO(archive.read(name+".csv").decode("utf-8-sig"))))
         headers,*records=excel[name].values
         assert len(rows)==len(records)==len(data["tables"][name])
@@ -97,5 +99,5 @@ with ZipFile(io.BytesIO(archive_bytes)) as archive:
     assert "SYN_01" not in archive.read("practice.csv").decode("utf-8-sig")
     excel.close()
 
-print(json.dumps({"synthetic":True,"gui_pages":5,"reconciled_export_tables":7,
+print(json.dumps({"synthetic":True,"gui_pages":5,"reconciled_export_tables":9,
                   "events":stored["events"],"sessions":stored["sessions"],"scheduled":len(data["tests"])}))
