@@ -1,0 +1,87 @@
+"""UI routing uses only synthetic in-memory transport; no cloud writes."""
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+from streamlit.testing.v1 import AppTest
+
+ROOT=Path(__file__).resolve().parents[1]
+def find(elements,label):
+    return next(item for item in elements if item.label==label)
+
+class Claims(dict):
+    is_logged_in=False
+
+class LocalBackend:
+    def __init__(self):
+        self.requests=[]
+    def _query(self,statement,arguments,payload):
+        self.requests.append((statement,arguments,payload))
+        if 'local_teacher_auth' in statement:
+            return {"ok":True,"token":"test-local-token"} if payload.get("password")=="SyntheticPass12" else {"ok":False,"error":"activation_required"}
+        operation=arguments[0]
+        if operation=="authorize": return {"username":"teacher01","classes":["A","Q"]}
+        if operation in ("list","draft_catalog"): return []
+        if operation=="practice":
+            return {"truncated":False,"sessions":[{"class_name":"A","student_code":"synthetic-a","course_id":"fixture","course_version":"v1","practice_date":"2026-12-21","session_id":"test-session","completed_at":None,"incorrect_answers":1}]}
+        if operation=="answers": return [{"recorded_at":"2026-12-21","stage":"meaning","action":"answer","word_id":"W1","selected":"錯","correct":False}]
+        if operation=="logout":return True
+        raise AssertionError(operation)
+
+class OperatorBackend:
+    def __init__(self):
+        self.teachers=[]
+    def accounts(self,op,payload=None):
+        return {"students":[],"teachers":[]} if op=="list" else True
+    def local_admin(self,op,payload=None):
+        if op=="list":
+            return {"teachers":self.teachers,"classes":["A","Q"]}
+        if op=="create":
+            self.teachers=[{"username":name,"classes":payload["classes"],"enabled":False,"needs_activation":True} for name in payload["usernames"]]
+            return len(self.teachers)
+        raise AssertionError(op)
+
+class LocalTeacherGUI(unittest.TestCase):
+    def app(self,file):
+        app=AppTest.from_file(str(ROOT/file),default_timeout=15)
+        app.secrets["teacher"]={"issuer":"https://issuer.test","project_url":"https://fixture.supabase.co","dsn":"fixture"}
+        return app
+
+    def test_local_login_routing_and_scoped_records(self):
+        backend=LocalBackend()
+        with patch("streamlit.user",Claims()),patch("local_teacher.TeacherStore",return_value=backend):
+            app=self.app("teacher_app.py").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.tabs)
+            find(app.text_input,"教師帳號").set_value("teacher01")
+            find(app.text_input,"教師密碼").set_value("SyntheticPass12")
+            find(app.button,"教師帳密登入").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual([t.label for t in app.tabs],["建立練習題","學生練習紀錄"])
+            self.assertNotIn("教材庫維護",[t.label for t in app.tabs])
+            find(app.selectbox,"班級").select("A")
+            find(app.button,"查詢學生練習紀錄").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.dataframe[0].value.iloc[0]["班級"],"A")
+            find(app.selectbox,"作答與字卡明細").select("test-session").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.dataframe[1].value.iloc[0]["作答"],"錯")
+            find(app.button,"教師帳號登出").click().run()
+            self.assertFalse(app.tabs)
+
+    def test_admin_creates_disabled_accounts(self):
+        operator=OperatorBackend()
+        class GoogleClaims(dict):
+            is_logged_in=True
+        with patch("streamlit.user",GoogleClaims(iss="https://issuer.test",sub="admin")),patch("cloud_teacher.TeacherStore",return_value=operator):
+            app=self.app("account_admin.py").run()
+            self.assertFalse(app.exception)
+            find(app.text_area,"教師帳號（每行一個）").set_value("teacher01\nteacher02\nteacher03\nteacher04")
+            find(app.multiselect,"可查看學生練習紀錄的班級").set_value(["A","Q"])
+            find(app.button,"建立教師帳號").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(operator.teachers),4)
+            self.assertTrue(all(not t["enabled"] for t in operator.teachers))
+            self.assertTrue(any("已建立 4 位教師帳號" in x.value for x in app.success))
+
+if __name__=="__main__":
+    unittest.main()
