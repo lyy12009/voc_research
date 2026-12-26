@@ -6,3 +6,4 @@ XlsxWriter>=3.2,<4
 
 pypinyin>=0.50,<1
 gTTS==2.5.4
+opencc-python-reimplemented==0.1.7

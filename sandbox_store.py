@@ -59,7 +59,7 @@ def answer(run, raw):
     stage, index = divmod(run['step'], len(words))
     if stage >= 4:
         raise ValueError('今天已完成')
-    word, _, meaning, _, aliases, _ = words[index]
+    word, _, meaning, _, aliases, _ = words[index][:6]
     target = raw.strip() == word
     correct = (True, target, target, target or raw.strip() in accepted_answers(aliases))[stage]
     if stage:

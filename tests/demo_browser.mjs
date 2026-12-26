@@ -42,6 +42,24 @@ test('two browsers share a sandbox lesson and can reset today',async t=>{
   }
   const teacher=await login('teacher');
   await show(teacher,'今天還沒有練習紀錄');
+  if(process.argv.includes('--dictionary')){
+    await click(teacher,'＋ 新增補充生詞');
+    await show(teacher,'移除最後一筆補充生詞');
+    const word=teacher.getByLabel('生詞',{exact:true}).last();
+    await word.fill('銀行',{timeout:2500});
+    await word.press('Tab');
+    await show(teacher,'萌典讀音：yín háng');
+    const sentence=teacher.getByLabel('情境句子（可直接輸入完整句）');
+    await sentence.fill('我在銀行工作。');
+    await sentence.press('Tab');
+    await show(teacher,'我在＿＿工作。');
+    if(await teacher.getByLabel('整句漢語拼音').inputValue()!=='wǒ zài yín háng gōng zuò。')throw Error('sentence pinyin');
+    await teacher.getByText('選擇破音字讀音',{exact:true}).click();
+  await click(teacher,'xíng');
+  await teacher.locator('input').and(teacher.getByLabel('整句漢語拼音')).evaluate(el=>new Promise((ok,fail)=>{let i=0;const timer=setInterval(()=>{if(el.value==='wǒ zài yín xíng gōng zuò。'){clearInterval(timer);ok()}else if(++i>80){clearInterval(timer);fail(Error('selection'))}},100)}));
+
+    await click(teacher,'移除最後一筆補充生詞');
+  }
   const p=await login('student');
   await click(p,'開始練習');
   for(const [word,next] of [['早餐','下一張'],['公車','下一張'],['鉛筆','開始配對']]){
@@ -63,6 +81,8 @@ test('two browsers share a sandbox lesson and can reset today',async t=>{
     if(word==='錯')await show(p,'再試一次');
   }
   await show(p,'今天已完成');
+  await click(p,'結束');
+  await show(p,'登入');
   await show(await login('student'),'今天已完成');
   await click(teacher,'重新整理');
   await show(teacher,'錯誤 1 次');

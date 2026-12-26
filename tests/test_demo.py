@@ -60,3 +60,47 @@ class VoiceTests(unittest.TestCase):
         with patch('gtts.gTTS', side_effect=OSError):
             with self.assertRaises(ValueError):
                 prepare({}, [['測試']])
+
+class PinyinDemoTests(unittest.TestCase):
+    def test_context(self):
+        from demo_pinyin import suggest, blank, alternatives
+        self.assertIn('hàn', alternatives('和', [])[0])
+        self.assertIn('yuè', alternatives('音樂', [])[1])
+        self.assertEqual(suggest('垃圾', '這是垃圾。', [])[0], 'lè sè')
+        self.assertEqual(suggest('行', '我在銀行工作。', ['xíng','háng']),
+                         ('háng', 'wǒ zài yín háng gōng zuò。'))
+        self.assertEqual(blank('銀行','我在銀行工作。'),'我在＿＿工作。')
+        with self.assertRaises(ValueError):
+            blank('銀行','我們去商店。')
+
+    def test_extra(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, VOCAB_SANDBOX_TEST_DB=str(Path(tmp)/'db')), patch('demo_pinyin.lookup', return_value=['yín háng']), patch('demo_voice.clip', return_value=b'ID3sample'):
+            app = AppTest.from_file(str(Path.cwd() / 'sandbox_app.py'))
+            app.secrets['demo'] = dict(teacher='teacher', teacher_password='sample',
+                                       student='student', student_password='sample2')
+            app.session_state['role']='teacher'
+            app.run()
+            def click(label):
+                next(b for b in app.button if b.label==label).click().run()
+                self.assertFalse(app.exception)
+            click('＋ 新增補充生詞')
+            def field(i):
+                return app.text_input(key='1-3-'+str(i))
+            field(0).set_value('銀行').run()
+            field(3).set_value('我在銀行工作。').run()
+            self.assertEqual(field(1).value,'yín háng')
+            self.assertEqual(field(6).value,'wǒ zài yín háng gōng zuò。')
+            click('xíng')
+            self.assertEqual(field(6).value, 'wǒ zài yín xíng gōng zuò。')
+            click('háng')
+            self.assertEqual(field(1).value, 'yín háng')
+            field(1).set_value('yínháng').run()
+            field(3).set_value('他在銀行工作。').run()
+            self.assertEqual(field(6).value,'tā zài yínháng gōng zuò。')
+            field(2).set_value('bank')
+            field(5).set_value('ngân hàng')
+            click('發布測試教材')
+            self.assertEqual(app.text_input(key='2-3-1').value,'yínháng')
+            row=Store(os.environ['VOCAB_SANDBOX_TEST_DB']).read()[1]['words'][3]
+            self.assertEqual(row[3],'他在＿＿工作。')
+            self.assertEqual(row[6],'tā zài yínháng gōng zuò。')

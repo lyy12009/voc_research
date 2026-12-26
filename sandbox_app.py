@@ -1,6 +1,7 @@
 """Standalone test app. Never import the teacher administration entry point."""
 import hmac
 import os
+from demo_pinyin import blank, lookup, suggest, alternatives, select_reading
 from spacing_metrics import cross_day_first
 from demo_voice import clip, prepare
 import streamlit as st
@@ -84,22 +85,102 @@ if s.role == 'teacher':
     st.subheader('編輯測試教材')
     st.caption('發布時只將缺少音檔的生詞傳給 Google 翻譯生成中文語音，請勿填入個資。')
     st.caption('每題保留一處 ＿＿，備選答案以逗號分隔。已開始的練習沿用原版本。')
-    with st.form('edit'+str(data['version'])):
-        rows = []
-        for i, row in enumerate(data['words']):
-            with st.expander(f'{i+1}　{row[0]}'):
-                rows.append([st.text_input(label, value, max_chars=100,
-                                           key=f"{data['version']}-{i}-{j}").strip()
-                             for j, (label, value) in enumerate(zip(
-                                 ['生詞','拼音','英文','例句','其他可接受答案','越南語'], row))])
-        if st.form_submit_button('發布測試教材', type='primary'):
-            try:
-                publish(data, rows)
-                prepare(data, rows)
-            except ValueError as exc:
-                st.error(str(exc))
+    online = st.toggle('用萌典核對補充生詞', value=True)
+    st.caption('開啟時僅送出生詞。整句拼音由本程式產生。請核對多音字及輕聲。')
+    version = data['version']
+    count_key = f'extra-{version}'
+    if count_key not in s:
+        s[count_key] = len(data['words']) - 3
+    if st.button('＋ 新增補充生詞'):
+        s[count_key] += 1
+    rows = []
+    for i in range(3 + s[count_key]):
+        extra = i >= 3
+        row = data['words'][i] if i < len(data['words']) else [''] * 7
+        prefix = f'{version}-{i}-'
+
+        def field(j, label, value, limit=100):
+            key = prefix + str(j)
+            if key not in s:
+                s[key] = value
+            return st.text_input(label, max_chars=limit, key=key).strip()
+
+        title = f'補充生詞 {i-2}　{row[0]}' if extra else f'{i+1}　{row[0]}'
+        with st.expander(title, expanded=extra):
+            word = field(0, '生詞', row[0])
+            if extra:
+                sentence = field(3, '情境句子（可直接輸入完整句）', row[3].replace('＿＿', row[0]))
+                if online and word and s.get(prefix+'query') != word:
+                    s[prefix+'readings'] = lookup(word)
+                    s[prefix+'query'] = word
+                options = s.get(prefix+'readings', []) if online and word else []
+                if word:
+                    st.caption('萌典讀音：' + '、'.join(options) if options else '使用離線拼音候選，請確認讀音。')
+
+                def auto(j, label, initial, candidate):
+                    key = prefix + str(j)
+                    previous = s.get(key+'-auto', '')
+                    if key not in s:
+                        s[key] = initial or candidate
+                    elif not s[key].strip() or s[key] == previous:
+                        s[key] = candidate
+                    s[key+'-auto'] = candidate
+                    return field(j, label, '', 800)
+
+                suggestion, _ = suggest(word, sentence, options)
+                pin = auto(1, '拼音', row[1], suggestion)
+                _, line = suggest(word, sentence, options, pin)
+                roman = auto(6, '整句漢語拼音', row[6], line)
+                if word:
+                    choices = alternatives(word, options)
+                    if len(options) > 1 or any(len(c) > 1 for c in choices):
+                        with st.expander('選擇破音字讀音'):
+                            st.caption('點選會更新生詞並重算整句拼音。若有手動修改，請先選音再修訂。')
+                            def choose(label, value, code):
+                                st.button(label, key=prefix+'choose-'+code,
+                                          on_click=select_reading,
+                                          args=(s, prefix, word, sentence, value))
+                            if len(options) > 1:
+                                for k, value in enumerate(options):
+                                    choose(value, value, f'phrase-{k}')
+                            units = pin.split()
+                            if len(units) != len(word):
+                                units = suggest(word, sentence, [])[0].split()
+                            for pos, sounds in enumerate(choices):
+                                if len(sounds) < 2 or len(units) != len(word):
+                                    continue
+                                st.text(f'第 {pos+1} 字　{word[pos]}')
+                                cols = st.columns(min(len(sounds), 4))
+                                for k, sound in enumerate(sounds):
+                                    target = units.copy()
+                                    target[pos] = sound
+                                    with cols[k % len(cols)]:
+                                        choose(sound, ' '.join(target), f'{pos}-{k}')
+                try:
+                    prompt = blank(word, sentence)
+                    st.text('填空預覽　' + prompt)
+                except ValueError as error:
+                    prompt = ''
+                    if sentence:
+                        st.warning(str(error))
             else:
-                commit(revision, '測試教材已更新。')
+                pin = field(1, '拼音', row[1])
+                prompt = field(3, '例句', row[3])
+            en = field(2, '英文', row[2])
+            vi = field(5, '越南語', row[5])
+            aliases = field(4, '其他可接受答案', row[4])
+            rows.append([word, pin, en, prompt, aliases, vi] + ([roman] if extra else []))
+    if s[count_key] and st.button('移除最後一筆補充生詞'):
+        s[count_key] -= 1
+        st.rerun()
+    if st.button('發布測試教材', type='primary'):
+        try:
+            publish(data, rows)
+            prepare(data, rows)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            commit(revision, '測試教材已更新。')
     st.stop()
 
 st.subheader('學生 • 每日練習')
@@ -114,8 +195,11 @@ stage, pos = divmod(run['step'], len(words))
 st.progress(run['step'] / (4 * len(words)))
 if stage == 4:
     st.success('今天已完成，明天再來練習！')
+    if st.button('結束', type='primary'):
+        s.clear()
+        st.rerun()
     st.stop()
-word, pinyin, meaning, prompt, _, vi = words[pos]
+word, pinyin, meaning, prompt, _, vi = words[pos][:6]
 st.caption(f"{['字卡','語音配對','母語配對','填空'][stage]}　{pos+1} / {len(words)}　·　v{run['version']}")
 raw = None
 if stage in (0, 1):
@@ -128,6 +212,9 @@ if stage == 0:
     st.text(word)
     with st.expander('翻面看拼音與翻譯'):
         st.text(pinyin + '　·　' + vi + '　·　' + meaning)
+        if len(words[pos]) > 6:
+            st.text(prompt.replace('＿＿', word))
+            st.text(words[pos][6])
     if st.button('下一張' if pos+1<len(words) else '開始配對', key='card'+revision):
         raw = ''
 elif stage in (1, 2):
