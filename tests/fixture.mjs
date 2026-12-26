@@ -5,7 +5,7 @@ const { pgcrypto } = await import(process.env.VOCAB_PGLITE_CRYPTO || '@electric-
 export async function fixture(dataDir, fixedDay) {
   const db = new PGlite({dataDir,extensions:{pgcrypto}});
   await db.exec('create role anon; create role authenticated');
-  for (const migration of ['202611250001_vocab', '202611250002_private_cloze', '202611250003_cloud_teacher', '202611250004_research', '202611250005_delayed', '202611250006_study_metadata', '202611250007_accounts', '202612190008_week4_schedule', '202612200009_four_stage', '202612210010_local_teacher', '202612210011_teacher_word_review', '202612210012_spacing_review']) {
+  for (const migration of ['202611250001_vocab', '202611250002_private_cloze', '202611250003_cloud_teacher', '202611250004_research', '202611250005_delayed', '202611250006_study_metadata', '202611250007_accounts', '202612190008_week4_schedule', '202612200009_four_stage', '202612210010_local_teacher', '202612210011_teacher_word_review', '202612210012_spacing_review', '202612260002_shared_books']) {
     let sql=await readFile(new URL('../supabase/migrations/'+migration+'.sql', import.meta.url), 'utf8');
     // Test-only frozen Taiwan calendar; never applied to real migrations.
     if(fixedDay){
