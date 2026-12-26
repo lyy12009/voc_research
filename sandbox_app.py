@@ -4,6 +4,7 @@ import os
 from demo_pinyin import blank, lookup, suggest, alternatives, select_reading
 from spacing_metrics import cross_day_first
 from demo_translate import suggestions, fill_translation
+from demo_catalog import CATALOG, lesson_data
 from demo_voice import clip, prepare
 import streamlit as st
 from sandbox_store import Store, Cloud, answer, publish, start, today
@@ -35,7 +36,7 @@ local = os.getenv('VOCAB_SANDBOX_TEST_DB')
 store = Store(local) if local else Cloud(cfg)
 stamp = today()
 try:
-    revision, data = store.read()
+    revision, workspace = store.read()
 except RuntimeError:
     st.error('測試服務暫時無法連線，請稍後重新整理。')
     st.stop()
@@ -43,7 +44,7 @@ except RuntimeError:
 
 def commit(expected, message=''):
     try:
-        if today() != stamp or not store.save(expected, data):
+        if today() != stamp or not store.save(expected, workspace):
             message = '資料已更新，請確認最新進度。'
     except RuntimeError:
         message = '未收到儲存確認，請重新整理查看最新進度。'
@@ -51,8 +52,13 @@ def commit(expected, message=''):
     st.rerun()
 
 
+st.caption('模擬教材 • 依冊課分開保存練習進度')
+left, right = st.columns(2)
+book = left.selectbox('冊別', list(CATALOG))
+lesson = right.selectbox('課次', list(CATALOG[book]), key='lesson-'+book)
+course, data = lesson_data(workspace, book, lesson)
 run = data['days'].get(stamp)
-st.caption(f'臺灣日期　{stamp}　·　第 1 課　日常生活')
+st.caption(f'臺灣日期　{stamp}　·　{book}　{lesson}')
 if s.get('notice'):
     st.info(s.pop('notice'))
 
@@ -80,7 +86,7 @@ if s.role == 'teacher':
             st.text(f"{term}　最近連續首次答對 {metrics['prior_latest_first_streak']} 天")
     if not run:
         st.caption('今天還沒有練習紀錄。')
-    elif st.button('重設今日測試練習', key='reset'+revision):
+    elif st.button('重設今日測試練習', key='reset'+course+revision):
         del data['days'][stamp]
         commit(revision, '已重設今日練習，學生可重新開始。')
     st.subheader('編輯測試教材')
@@ -90,17 +96,37 @@ if s.role == 'teacher':
     st.caption('新增或更換生詞時只將詞語傳給 Google 翻譯。候選詞義請依語境確認，可直接修改。')
     online = st.toggle('用萌典核對補充生詞', value=True)
     st.caption('開啟時僅送出生詞。整句拼音由本程式產生。請核對多音字及輕聲。')
-    version = data['version']
+    version = f"{course}-{data['version']}"
+    bank = data.get('bank', data['words'][:len(CATALOG[book][lesson])])
+    base = len(bank)
+    selected = data.get('selected', list(range(base)))
+    supplements = data['words'][len(selected):]
+    # Streamlit removes inactive widget values. Keep each lesson's edits until logout.
+    for key in list(s):
+        parts = key.split('-')
+        if key.startswith('draft-') and (key.endswith('-selected') or
+                                         (len(parts) == 5 and parts[-1].isdigit())):
+            s[key] = s[key]
+    selection_key = f'draft-{version}-selected'
+    if selection_key not in s:
+        s[selection_key] = [bank[j][0] for j in selected]
+    chosen = st.multiselect('本課生詞', [r[0] for r in bank], key=selection_key)
     count_key = f'extra-{version}'
     if count_key not in s:
-        s[count_key] = len(data['words']) - 3
-    if st.button('＋ 新增補充生詞'):
-        s[count_key] += 1
+        s[count_key] = len(supplements)
+    st.caption(f'已選課內生詞 {len(chosen)} 個，補充生詞 {s[count_key]} 個')
     rows = []
-    for i in range(3 + s[count_key]):
-        extra = i >= 3
-        row = data['words'][i] if i < len(data['words']) else [''] * 7
-        prefix = f'{version}-{i}-'
+    edited = list(bank)
+    included = []
+    for i in range(base + s[count_key]):
+        extra = i >= base
+        if not extra and bank[i][0] not in chosen:
+            continue
+        if extra:
+            row = supplements[i-base] if i-base < len(supplements) else [''] * 7
+        else:
+            row = bank[i]
+        prefix = f'draft-{version}-{i}-'
 
         def field(j, label, value, limit=100):
             key = prefix + str(j)
@@ -108,7 +134,7 @@ if s.role == 'teacher':
                 s[key] = value
             return st.text_input(label, max_chars=limit, key=key).strip()
 
-        title = f'補充生詞 {i-2}　{row[0]}' if extra else f'{i+1}　{row[0]}'
+        title = f'補充生詞 {i-base+1}　{row[0]}' if extra else f'{i+1}　{row[0]}'
         with st.expander(title, expanded=extra):
             word = field(0, '生詞', row[0])
             if extra:
@@ -189,23 +215,43 @@ if s.role == 'teacher':
                 translations.append(field(j, label, row[j]))
             en, vi = translations
             aliases = field(4, '其他可接受答案', row[4])
+            if not extra:
+                included.append(i)
+                edited[i] = [word, pin, en, prompt, aliases, vi]
             rows.append([word, pin, en, prompt, aliases, vi] + ([roman] if extra else []))
     if s[count_key] and st.button('移除最後一筆補充生詞'):
         s[count_key] -= 1
+        removed = f'draft-{version}-{base+s[count_key]}-'
+        for key in list(s):
+            if key.startswith(removed):
+                del s[key]
         st.rerun()
+
+    def add_word():
+        s[count_key] += 1
+
     if st.button('發布測試教材', type='primary'):
         try:
+            if len(rows) < 2:
+                raise ValueError('配對活動至少需要兩個生詞，請再選詞或新增補充生詞。')
+            if len({r[0] for r in edited}) != base:
+                raise ValueError('課內生詞重複，請確認未勾選的詞。')
             publish(data, rows)
+            data.update(bank=edited, selected=included)
             prepare(data, rows)
         except ValueError as exc:
             st.error(str(exc))
         else:
             commit(revision, '測試教材已更新。')
+    st.button('＋ 新增補充生詞', on_click=add_word, use_container_width=True)
     st.stop()
 
 st.subheader('學生 • 每日練習')
+if not data['version']:
+    st.info('本課尚未發布，請選擇其他課次。')
+    st.stop()
 if not run:
-    if st.button('開始練習', type='primary', key='start'+revision):
+    if st.button('開始練習', type='primary', key='start'+course+revision):
         start(data, stamp)
         commit(revision)
     st.stop()
@@ -216,7 +262,7 @@ if run['step'] < 4 * len(words):
         s.clear()
         st.rerun()
 review = s.get('review')
-if review and review[:3] == (stamp, run['version'], run['step']):
+if review and review[4] == course and review[:3] == (stamp, run['version'], run['step']):
     st.success('答對了！')
     st.text(review[3])
     st.caption('可重播中文發音，或直接前往下一題。')
@@ -253,23 +299,23 @@ if stage == 0:
         if len(words[pos]) > 6:
             st.text(prompt.replace('＿＿', word))
             st.text(words[pos][6])
-    if st.button('下一張' if pos+1<len(words) else '開始配對', key='card'+revision):
+    if st.button('下一張' if pos+1<len(words) else '開始配對', key='card'+course+revision):
         raw = ''
 elif stage in (1, 2):
     st.text('播放中文後選出漢字' if stage == 1 else vi)
     if stage == 2:
         st.caption('選出相符的漢字，答對後可聽中文發音。')
     for choice in sorted(row[0] for row in words):
-        if st.button(choice, key='match'+revision+choice):
+        if st.button(choice, key='match'+course+revision+choice):
             raw = choice
 else:
     st.text(prompt)
-    with st.form('answer'+revision, clear_on_submit=True):
+    with st.form('answer'+course+revision, clear_on_submit=True):
         value = st.text_input('填入生詞', max_chars=100)
         if st.form_submit_button('送出') and value.strip():
             raw = value
 if raw is not None:
     correct = answer(run, raw)
     if correct and stage == 2:
-        s.review = (stamp, run['version'], run['step'], word)
+        s.review = (stamp, run['version'], run['step'], word, course)
     commit(revision, '' if correct else '再試一次，答對就能繼續。')

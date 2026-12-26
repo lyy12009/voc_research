@@ -39,8 +39,8 @@ class DemoTests(unittest.TestCase):
             app.text_input[0].set_value('teacher')
             app.text_input[1].set_value('sample')
             app.button[0].click().run()
-            app.text_input(key='1-0-4').set_value('早飯')
-            app.button[-1].click().run()
+            app.text_input(key='draft-B1L1-1-0-4').set_value('早飯')
+            next(b for b in app.button if b.label=='發布測試教材').click().run()
             self.assertFalse(app.exception)
             self.assertEqual(Store(os.environ['VOCAB_SANDBOX_TEST_DB']).read()[1]['words'][0][4], '早飯')
 
@@ -85,7 +85,7 @@ class PinyinDemoTests(unittest.TestCase):
                 self.assertFalse(app.exception)
             click('＋ 新增補充生詞')
             def field(i):
-                return app.text_input(key='1-3-'+str(i))
+                return app.text_input(key='draft-B1L1-1-3-'+str(i))
             field(0).set_value('銀行').run()
             field(3).set_value('我在銀行工作。').run()
             self.assertEqual(field(1).value,'yín háng')
@@ -102,7 +102,7 @@ class PinyinDemoTests(unittest.TestCase):
             field(2).set_value('bank office')
             field(5).set_value('ngân hàng')
             click('發布測試教材')
-            self.assertEqual(app.text_input(key='2-3-1').value,'yínháng')
+            self.assertEqual(app.text_input(key='draft-B1L1-2-3-1').value,'yínháng')
             row=Store(os.environ['VOCAB_SANDBOX_TEST_DB']).read()[1]['words'][3]
             self.assertEqual(row[2], 'bank office')
             self.assertEqual(row[3],'他在＿＿工作。')
@@ -121,3 +121,45 @@ class TranslationTests(unittest.TestCase):
         state['en'] = 'a bank'
         fill_translation(state, 'en', '', 'financial institution')
         self.assertEqual(state['en'], 'a bank')
+
+class LessonTests(unittest.TestCase):
+    def test_lesson_drafts_publishing_and_resume(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, VOCAB_SANDBOX_TEST_DB=str(Path(tmp)/'db')), patch('demo_pinyin.lookup',return_value=[]), patch('demo_translate.translate',return_value=''):
+            app = AppTest.from_file(str(Path.cwd() / 'sandbox_app.py'))
+            app.secrets['demo'] = dict(teacher='teacher', teacher_password='sample',
+                                       student='student', student_password='sample2')
+            app.session_state['role'] = 'teacher'
+            app.run()
+            def click(label):
+                next(b for b in app.button if b.label == label).click().run()
+                self.assertFalse(app.exception)
+            add = '＋ 新增補充生詞'
+            self.assertEqual(app.button[-1].label, add)
+            click(add)
+            app.text_input(key='draft-B1L1-1-3-0').set_value('銀行').run()
+            click(add)
+            self.assertEqual(app.button[-1].label, add)
+            self.assertEqual(app.text_input(key='draft-B1L1-1-4-0').value, '')
+            app.selectbox[1].select('第 2 課　買水果').run()
+            self.assertEqual(app.multiselect[0].value, ['蘋果','香蕉','西瓜'])
+            app.multiselect[0].unselect('香蕉').run()
+            app.selectbox[0].select('第 2 冊').run()
+            self.assertEqual(app.multiselect[0].value, ['捷運','車站','地圖'])
+            app.selectbox[0].select('第 1 冊').run()
+            app.selectbox[1].select('第 2 課　買水果').run()
+            self.assertEqual(app.multiselect[0].value, ['蘋果','西瓜'])
+            click('發布測試教材')
+            app.selectbox[1].select('第 1 課　日常生活').run()
+            self.assertEqual(app.text_input(key='draft-B1L1-1-3-0').value, '銀行')
+            state=Store(os.environ['VOCAB_SANDBOX_TEST_DB']).read()[1]
+            self.assertEqual([w[0] for w in state['courses']['B1L2']['words']], ['蘋果','西瓜'])
+            self.assertEqual(len(state['words']), 3)
+            app.session_state['role']='student'
+            app.run()
+            click('開始練習')
+            click('下一張')
+            app.selectbox[1].select('第 2 課　買水果').run()
+            click('開始練習')
+            self.assertEqual(app.text[0].value, '蘋果')
+            app.selectbox[1].select('第 1 課　日常生活').run()
+            self.assertEqual(app.text[0].value, '公車')

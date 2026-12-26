@@ -42,6 +42,30 @@ test('two browsers share a sandbox lesson and can reset today',async t=>{
   }
   const teacher=await login('teacher');
   await show(teacher,'今天還沒有練習紀錄');
+  const pick=async(p,index,label)=>{
+    await p.getByRole('combobox').nth(index).click();
+    await p.getByRole('option',{name:label,exact:true}).click({timeout:6000});
+  };
+  await pick(teacher,0,'第 2 冊');
+  await show(teacher,'1　捷運');
+  await pick(teacher,1,'第 2 課　週末活動');
+  await show(teacher,'1　游泳');
+  await pick(teacher,0,'第 1 冊');
+  await show(teacher,'1　早餐');
+  const add='＋ 新增補充生詞';
+  for(const n of [1,2]){
+    await click(teacher,add);
+    await show(teacher,'補充生詞 '+n);
+    const inputs=teacher.getByLabel('情境句子（可直接輸入完整句）');
+    if(await inputs.count()!==n)throw Error('supplement count');
+    const button=await teacher.getByRole('button',{name:add}).boundingBox();
+    const last=await inputs.last().boundingBox();
+    if(button.y<=last.y)throw Error('add must follow last row');
+  }
+  for(const n of [1,0]){
+    await click(teacher,'移除最後一筆補充生詞');
+    await show(teacher,'補充生詞 '+n+' 個');
+  }
   if(process.argv.includes('--dictionary')){
     await click(teacher,'＋ 新增補充生詞');
     await show(teacher,'移除最後一筆補充生詞');
