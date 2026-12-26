@@ -22,6 +22,16 @@ test('two browsers share a sandbox lesson and can reset today',async t=>{
   t.after(()=>browser.close());
   const click=async(p,name)=>p.getByRole('button',{name,exact:true}).click({timeout:12000});
   const show=async(p,text)=>p.getByText(text,{exact:false}).first().waitFor({timeout:12000});
+  async function play(p){
+    const el=p.locator('audio');
+    await el.waitFor({state:'visible'});
+    await el.evaluate(async a=>{
+      a.muted=true;
+      await a.play();
+      if(!Number.isFinite(a.duration)||a.duration<=0)throw Error('no MP3 duration');
+      a.pause();
+    });
+  }
   async function login(role){
     const p=await browser.newPage();
     await p.goto(url);
@@ -36,11 +46,13 @@ test('two browsers share a sandbox lesson and can reset today',async t=>{
   await click(p,'開始練習');
   for(const [word,next] of [['早餐','下一張'],['公車','下一張'],['鉛筆','開始配對']]){
     await show(p,word);
+    await play(p);
     await click(p,next);
   }
   for(const stage of ['語音配對','母語配對']){
     for(const [i,word] of ['早餐','公車','鉛筆'].entries()){
       await show(p,stage+'　'+(i+1)+' /');
+      if(stage==='語音配對')await play(p);
       await click(p,word);
     }
   }

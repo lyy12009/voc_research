@@ -43,3 +43,20 @@ class DemoTests(unittest.TestCase):
             app.button[-1].click().run()
             self.assertFalse(app.exception)
             self.assertEqual(Store(os.environ['VOCAB_SANDBOX_TEST_DB']).read()[1]['words'][0][4], '早飯')
+
+class VoiceTests(unittest.TestCase):
+    def test_new_word_stored_once(self):
+        from demo_voice import prepare, clip
+        data = {}
+        with patch('gtts.gTTS') as speech:
+            speech.return_value.stream.return_value = [b'ID3sample']
+            prepare(data, [['測試']])
+            prepare(data, [['測試']])
+            self.assertEqual(clip(data, '測試'), b'ID3sample')
+            speech.assert_called_once_with('測試', lang='zh-TW', timeout=8)
+
+    def test_no_device_fallback(self):
+        from demo_voice import prepare
+        with patch('gtts.gTTS', side_effect=OSError):
+            with self.assertRaises(ValueError):
+                prepare({}, [['測試']])

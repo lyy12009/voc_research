@@ -1,24 +1,8 @@
 """Standalone test app. Never import the teacher administration entry point."""
 import hmac
 import os
-import json
-import streamlit.components.v1 as components
 from spacing_metrics import cross_day_first
-
-
-def audio(word):
-    encoded = json.dumps(word).replace("<", r"\u003c")
-    components.html(f"""
-    <button style="padding:10px 18px;border:0;border-radius:10px;background:#096961;color:white;font-size:16px"
-      onclick="play()">▶ 播放中文</button>
-    <span id="status"></span>
-    <script>function play(){{
-      const u=new SpeechSynthesisUtterance({encoded});
-      u.lang='zh-TW';
-      u.onerror=()=>document.getElementById('status').textContent='請確認裝置有中文語音';
-      speechSynthesis.cancel();speechSynthesis.speak(u);
-    }}</script>""",height=54)
-
+from demo_voice import clip, prepare
 import streamlit as st
 from sandbox_store import Store, Cloud, answer, publish, start, today
 
@@ -98,6 +82,7 @@ if s.role == 'teacher':
         del data['days'][stamp]
         commit(revision, '已重設今日練習，學生可重新開始。')
     st.subheader('編輯測試教材')
+    st.caption('發布時只將缺少音檔的生詞傳給 Google 翻譯生成中文語音，請勿填入個資。')
     st.caption('每題保留一處 ＿＿，備選答案以逗號分隔。已開始的練習沿用原版本。')
     with st.form('edit'+str(data['version'])):
         rows = []
@@ -110,6 +95,7 @@ if s.role == 'teacher':
         if st.form_submit_button('發布測試教材', type='primary'):
             try:
                 publish(data, rows)
+                prepare(data, rows)
             except ValueError as exc:
                 st.error(str(exc))
             else:
@@ -133,7 +119,11 @@ word, pinyin, meaning, prompt, _, vi = words[pos]
 st.caption(f"{['字卡','語音配對','母語配對','填空'][stage]}　{pos+1} / {len(words)}　·　v{run['version']}")
 raw = None
 if stage in (0, 1):
-    audio(word)
+    try:
+        st.audio(clip(data, word), format='audio/mpeg')
+    except ValueError as exc:
+        st.error(str(exc))
+        st.stop()
 if stage == 0:
     st.text(word)
     with st.expander('翻面看拼音與翻譯'):

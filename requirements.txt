@@ -5,3 +5,4 @@ bcrypt>=4,<6
 XlsxWriter>=3.2,<4
 
 pypinyin>=0.50,<1
+gTTS==2.5.4
