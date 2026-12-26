@@ -71,6 +71,9 @@ test('class scope and owner scope enforced; no records from other classes or own
 });
 test('allowed operations use shared administrator workspace',async()=>{
  assert.deepEqual(await request('list',{kind:'book'}),[]);
+ await db.exec("insert into vocab_teacher.shared_books values ('Shared',1,'[{}]')");
+ assert.deepEqual(await request('list',{kind:'book'}),['Shared']);
+ assert.deepEqual((await request('read',{kind:'book',name:'Shared'})).document,[{}]);
  assert.deepEqual(await request('draft_catalog'),[]);
  assert.equal(await request('four_stage_ready'),true);
  await request('save',{kind:'draft',name:'synthetic-draft',document:{meta:{title:'合成'}},expected:0});
