@@ -107,3 +107,17 @@ class PinyinDemoTests(unittest.TestCase):
             self.assertEqual(row[2], 'bank office')
             self.assertEqual(row[3],'他在＿＿工作。')
             self.assertEqual(row[6],'tā zài yínháng gōng zuò。')
+
+class TranslationTests(unittest.TestCase):
+    def test_retry_keeps_previous_result_for_same_word_only(self):
+        from demo_translate import suggestions, fill_translation
+        state = {}
+        with patch('demo_translate.translate', side_effect=['bank', 'ngân hàng', '', '', '', '']):
+            self.assertEqual(suggestions(state, 'a', '銀行', False), {})
+            first = suggestions(state, 'a', '銀行', True)
+            self.assertEqual(suggestions(state, 'a', '銀行', True, True), first)
+            self.assertEqual(suggestions(state, 'a', '郵局', True)[2], '')
+        fill_translation(state, 'en', '', 'bank')
+        state['en'] = 'a bank'
+        fill_translation(state, 'en', '', 'financial institution')
+        self.assertEqual(state['en'], 'a bank')

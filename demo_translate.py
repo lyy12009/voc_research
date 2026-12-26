@@ -22,7 +22,14 @@ def suggestions(state, prefix, word, enabled, retry=False):
         return {}
     key = prefix + 'translations'
     if retry or state.get(key, {}).get('word') != word:
-        state[key] = {'word': word, 2: translate(word, 'en'), 5: translate(word, 'vi')}
+        previous = state.get(key, {})
+        current = {'word': word}
+        for column, lang in ((2, 'en'), (5, 'vi')):
+            result = translate(word, lang)
+            if not result and previous.get('word') == word:
+                result = previous.get(column, '')
+            current[column] = result
+        state[key] = current
     return state[key]
 
 
