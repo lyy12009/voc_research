@@ -53,6 +53,15 @@ test('two browsers share a sandbox lesson and can reset today',async t=>{
     await sentence.fill('我在銀行工作。');
     await sentence.press('Tab');
     await show(teacher,'我在＿＿工作。');
+    for(const [label,expected] of [['英文','bank'],['越南語','ngân hàng']]){
+      const input=teacher.getByLabel(label,{exact:true}).last();
+      let actual='';
+      for(let i=0;i<50&&!actual;i++){
+        actual=await input.inputValue();
+        if(!actual)await delay(150);
+      }
+      if(actual.toLowerCase()!==expected)throw Error('missing '+label);
+    }
     if(await teacher.getByLabel('整句漢語拼音').inputValue()!=='wǒ zài yín háng gōng zuò。')throw Error('sentence pinyin');
     await teacher.getByText('選擇破音字讀音',{exact:true}).click();
   await click(teacher,'xíng');
@@ -60,7 +69,7 @@ test('two browsers share a sandbox lesson and can reset today',async t=>{
 
     await click(teacher,'移除最後一筆補充生詞');
   }
-  const p=await login('student');
+  let p=await login('student');
   await click(p,'開始練習');
   for(const [word,next] of [['早餐','下一張'],['公車','下一張'],['鉛筆','開始配對']]){
     await show(p,word);
@@ -71,7 +80,18 @@ test('two browsers share a sandbox lesson and can reset today',async t=>{
     for(const [i,word] of ['早餐','公車','鉛筆'].entries()){
       await show(p,stage+'　'+(i+1)+' /');
       if(stage==='語音配對')await play(p);
+      if(stage==='母語配對'&&i===0){
+        await click(p,'保留進度並結束');
+        await show(p,'登入');
+        p=await login('student');
+        await show(p,'母語配對　1 /');
+      }
       await click(p,word);
+      if(stage==='母語配對'){
+        await show(p,'答對了！');
+        await play(p);
+        await click(p,'下一題');
+      }
     }
   }
   for(const [prompt,word] of [['七點','錯'],['七點','早餐'],['去學校','公車'],['寫字','鉛筆']]){

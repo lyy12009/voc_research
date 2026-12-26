@@ -3,6 +3,7 @@ import hmac
 import os
 from demo_pinyin import blank, lookup, suggest, alternatives, select_reading
 from spacing_metrics import cross_day_first
+from demo_translate import suggestions, fill_translation
 from demo_voice import clip, prepare
 import streamlit as st
 from sandbox_store import Store, Cloud, answer, publish, start, today
@@ -85,6 +86,8 @@ if s.role == 'teacher':
     st.subheader('編輯測試教材')
     st.caption('發布時只將缺少音檔的生詞傳給 Google 翻譯生成中文語音，請勿填入個資。')
     st.caption('每題保留一處 ＿＿，備選答案以逗號分隔。已開始的練習沿用原版本。')
+    translate_on = st.toggle('自動查詢英文與越南語', value=True)
+    st.caption('新增或更換生詞時只將詞語傳給 Google 翻譯。候選詞義請依語境確認，可直接修改。')
     online = st.toggle('用萌典核對補充生詞', value=True)
     st.caption('開啟時僅送出生詞。整句拼音由本程式產生。請核對多音字及輕聲。')
     version = data['version']
@@ -166,8 +169,25 @@ if s.role == 'teacher':
             else:
                 pin = field(1, '拼音', row[1])
                 prompt = field(3, '例句', row[3])
-            en = field(2, '英文', row[2])
-            vi = field(5, '越南語', row[5])
+            retry = translate_on and bool(word) and st.button('查詢英、越翻譯', key=prefix+'retry')
+            fetch = retry or word != row[0] or not row[2] or not row[5]
+            options = suggestions(s, prefix, word, translate_on and fetch, retry)
+            if not fetch and translate_on and s.get(prefix+'translations', {}).get('word') == word:
+                options = s[prefix+'translations']
+            translations = []
+            for j, label in ((2, '英文'), (5, '越南語')):
+                key = prefix + str(j)
+                if options:
+                    candidate = options[j]
+                    if word != row[0] and s.get(key) == row[j]:
+                        s[key] = ''
+                    fill_translation(s, key, row[j] if word == row[0] else '', candidate)
+                    if not candidate:
+                        st.caption(label + '暫時查不到，請重查或手動輸入。')
+                    elif s[key] != candidate and st.button('採用' + label + '：' + candidate, key=key+'-use'):
+                        s[key] = candidate
+                translations.append(field(j, label, row[j]))
+            en, vi = translations
             aliases = field(4, '其他可接受答案', row[4])
             rows.append([word, pin, en, prompt, aliases, vi] + ([roman] if extra else []))
     if s[count_key] and st.button('移除最後一筆補充生詞'):
@@ -191,6 +211,24 @@ if not run:
     st.stop()
 
 words = run['words']
+if run['step'] < 4 * len(words):
+    if st.button('保留進度並結束'):
+        s.clear()
+        st.rerun()
+review = s.get('review')
+if review and review[:3] == (stamp, run['version'], run['step']):
+    st.success('答對了！')
+    st.text(review[3])
+    st.caption('可重播中文發音，或直接前往下一題。')
+    try:
+        st.audio(clip(data, review[3]), format='audio/mpeg')
+    except ValueError:
+        st.caption('暫時無法播放，可以繼續練習。')
+    if st.button('下一題', type='primary'):
+        del s.review
+        st.rerun()
+    st.stop()
+s.pop('review', None)
 stage, pos = divmod(run['step'], len(words))
 st.progress(run['step'] / (4 * len(words)))
 if stage == 4:
@@ -219,6 +257,8 @@ if stage == 0:
         raw = ''
 elif stage in (1, 2):
     st.text('播放中文後選出漢字' if stage == 1 else vi)
+    if stage == 2:
+        st.caption('選出相符的漢字，答對後可聽中文發音。')
     for choice in sorted(row[0] for row in words):
         if st.button(choice, key='match'+revision+choice):
             raw = choice
@@ -229,4 +269,7 @@ else:
         if st.form_submit_button('送出') and value.strip():
             raw = value
 if raw is not None:
-    commit(revision, '' if answer(run, raw) else '再試一次，答對就能繼續。')
+    correct = answer(run, raw)
+    if correct and stage == 2:
+        s.review = (stamp, run['version'], run['step'], word)
+    commit(revision, '' if correct else '再試一次，答對就能繼續。')

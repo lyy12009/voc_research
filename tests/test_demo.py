@@ -74,7 +74,7 @@ class PinyinDemoTests(unittest.TestCase):
             blank('銀行','我們去商店。')
 
     def test_extra(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, VOCAB_SANDBOX_TEST_DB=str(Path(tmp)/'db')), patch('demo_pinyin.lookup', return_value=['yín háng']), patch('demo_voice.clip', return_value=b'ID3sample'):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, VOCAB_SANDBOX_TEST_DB=str(Path(tmp)/'db')), patch('demo_translate.translate', side_effect=['bank','ngân hàng']), patch('demo_pinyin.lookup', return_value=['yín háng']), patch('demo_voice.clip', return_value=b'ID3sample'):
             app = AppTest.from_file(str(Path.cwd() / 'sandbox_app.py'))
             app.secrets['demo'] = dict(teacher='teacher', teacher_password='sample',
                                        student='student', student_password='sample2')
@@ -97,10 +97,13 @@ class PinyinDemoTests(unittest.TestCase):
             field(1).set_value('yínháng').run()
             field(3).set_value('他在銀行工作。').run()
             self.assertEqual(field(6).value,'tā zài yínháng gōng zuò。')
-            field(2).set_value('bank')
+            self.assertEqual(field(2).value,'bank')
+            self.assertEqual(field(5).value,'ngân hàng')
+            field(2).set_value('bank office')
             field(5).set_value('ngân hàng')
             click('發布測試教材')
             self.assertEqual(app.text_input(key='2-3-1').value,'yínháng')
             row=Store(os.environ['VOCAB_SANDBOX_TEST_DB']).read()[1]['words'][3]
+            self.assertEqual(row[2], 'bank office')
             self.assertEqual(row[3],'他在＿＿工作。')
             self.assertEqual(row[6],'tā zài yínháng gōng zuò。')
