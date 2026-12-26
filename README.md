@@ -85,3 +85,18 @@ npm run test:study
 受授權的教師可一次匯入私人教材庫 ZIP（只含 UTF-8 `teacher_book.json`，解壓上限 2 MB），不必每天處理 JSON。私人源教材與完整詞庫不得放入公開 GitHub。
 下拉選冊課及課文節次、多選當前需練習的詞彙、輸入補充詞，再按「產生練習題」。依課次＋詞彙精準擷取既有三語詞義及當課填空句，其他課同詞僅採無歧義的詞義候選；拼音使用離線字典候選。教師必須校對既有詞義初稿及多音字。無資料則標記缺漏，教師可逐詞修訂。日後從同一草稿使用「追加已教教材詞／補充詞」，不重複增加同詞，不覆寫先前修訂、授課日與複習設定。先導研究的既有跨週排程與第四週延宕安排保持不變。
 若有經授權的原教材 JSON 與三語詞義底稿，可用 `prepare_private_book.py --book ... --lexicon ... --out ...` 在本機產生私人匯入包。不得將生成的教材包加入版本控制。
+
+## 隔離測試教室
+
+由 codex/voc-research-cloud-teacher 的 a380df6 建立 codex/test-classroom。
+Community Cloud 使用獨立 App、Python 3.12、sandbox_app.py 及專用 [demo] Secrets
+（teacher、teacher_password、student、student_password、publishable、capability）。
+測試教室只存取 VocabResearch Integration 的 vocab_demo.workspace。
+202612260001 是獨立增量，僅供測試環境。不可依遷移清單自動重跑以往用 SQL Editor 執行的版本。
+測試用帳號不得授予原教師、學生或管理角色。
+
+三個合成生詞提供翻面字卡、語音與越南語配對、填空、每日鎖定與跨日首次答對統計。
+共用測試帳號不能使用私人教材、研究匯出與延宕測驗管理。請勿輸入個資。
+教師重設限今日測試練習。使用 node --test tests/demo.test.mjs 及 Python unittest 驗證。
+node tests/demo_browser.mjs 使用本機暫存資料。加 --cloud 會寫入並重設當日測試資料，
+僅限已確認無其他使用者且今日無紀錄時執行。
