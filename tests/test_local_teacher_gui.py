@@ -17,7 +17,7 @@ class LocalBackend:
     def _query(self,statement,arguments,payload):
         self.requests.append((statement,arguments,payload))
         if 'local_teacher_auth' in statement:
-            return {"ok":True,"token":"test-local-token"} if payload.get("password")=="SyntheticPass12" else {"ok":False,"error":"activation_required"}
+            return {"ok":True,"token":"test-local-token"} if payload.get("password")=="SyntheticPass12" else {"ok":False,"error":"invalid_login"}
         operation=arguments[0]
         if 'local_teacher_review' in statement:
             if operation=="courses": return [{"course_id":"fixture","last_day":"2026-12-21"}]
@@ -44,8 +44,8 @@ class OperatorBackend:
         if op=="list":
             return {"teachers":self.teachers,"classes":["A","Q"]}
         if op=="create":
-            self.teachers=[{"username":name,"classes":payload["classes"],"enabled":False,"needs_activation":True} for name in payload["usernames"]]
-            return len(self.teachers)
+            self.teachers=[{"username":name,"classes":payload["classes"],"enabled":True,"needs_activation":True} for name in payload["usernames"]]
+            return {"created":len(self.teachers),"accounts":[{"username":t["username"],"initial_password":"SyntheticTempPass12"} for t in self.teachers]}
         raise AssertionError(op)
 
 class LocalTeacherGUI(unittest.TestCase):
@@ -76,6 +76,30 @@ class LocalTeacherGUI(unittest.TestCase):
             find(app.button,"教師帳號登出").click().run()
             self.assertFalse(app.tabs)
 
+    def test_first_login_changes_password_without_admin_code(self):
+        class PendingBackend(LocalBackend):
+            def _query(self,statement,arguments,payload):
+                if "local_teacher_auth" in statement:
+                    if payload.get("password")=="SyntheticInitial12" and payload.get("new_password")=="SyntheticChanged13":
+                        return {"ok":True,"token":"test-local-token"}
+                    if payload.get("password")=="SyntheticInitial12":
+                        return {"ok":False,"error":"password_change_required"}
+                return super()._query(statement,arguments,payload)
+        with patch("streamlit.user",Claims()),patch("local_teacher.TeacherStore",return_value=PendingBackend()):
+            app=self.app("teacher_app.py").run()
+            find(app.text_input,"教師帳號").set_value("teacher01")
+            find(app.text_input,"教師密碼").set_value("SyntheticInitial12")
+            find(app.button,"教師帳密登入").click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.tabs)
+            self.assertFalse(any("啟用碼" in x.label for x in app.text_input))
+            find(app.text_input,"目前密碼").set_value("SyntheticInitial12")
+            find(app.text_input,"新密碼（至少12字元，含字母及數字）").set_value("SyntheticChanged13")
+            find(app.text_input,"再次輸入新密碼").set_value("SyntheticChanged13")
+            find(app.button,"修改密碼並登入").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual([t.label for t in app.tabs],["建立練習題","學生練習紀錄"])
+
     def test_word_review_uses_saved_class_filter_and_explicit_course(self):
         backend=LocalBackend()
         with patch("streamlit.user",Claims()),patch("local_teacher.TeacherStore",return_value=backend):
@@ -103,7 +127,7 @@ class LocalTeacherGUI(unittest.TestCase):
             self.assertEqual(review_requests[-1][2]["class_name"],"A")
             self.assertEqual(review_requests[-1][2]["course_id"],"fixture")
 
-    def test_admin_creates_disabled_accounts(self):
+    def test_admin_creates_direct_login_accounts(self):
         operator=OperatorBackend()
         class GoogleClaims(dict):
             is_logged_in=True
@@ -115,7 +139,7 @@ class LocalTeacherGUI(unittest.TestCase):
             find(app.button,"建立教師帳號").click().run()
             self.assertFalse(app.exception)
             self.assertEqual(len(operator.teachers),4)
-            self.assertTrue(all(not t["enabled"] for t in operator.teachers))
+            self.assertTrue(all(t["enabled"] for t in operator.teachers))
             self.assertTrue(any("已建立 4 位教師帳號" in x.value for x in app.success))
 
 if __name__=="__main__":

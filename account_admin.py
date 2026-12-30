@@ -45,13 +45,15 @@ def local_teachers(store):
     with st.form("local_teacher_create", clear_on_submit=True):
         codes = st.text_area("教師帳號（每行一個）")
         classes = st.multiselect("可查看學生練習紀錄的班級", available_classes)
-        st.caption("初始密碼為帳號本身。帳號建立後預設停用；管理者須產生一次性啟用碼，教師首次啟用必須修改密碼。")
+        st.caption("帳號建立後即可登入，系統一次性顯示隨機初始密碼。請私下交給教師；首次登入由教師自行修改密碼。")
         if st.form_submit_button("建立教師帳號"):
             users = [part.strip().lower() for part in re.split(r"[\s,，]+", codes) if part.strip()]
             if not users or not classes:
                 raise ValueError("請輸入教師帳號並指定班級")
             result = store.local_admin("create", {"usernames": users, "classes": classes})
-            st.success(f"已建立 {result} 位教師帳號，尚未啟用。")
+            st.success(f"已建立 {result['created']} 位教師帳號，可直接登入。請私下交付以下初始密碼。")
+            for account in result["accounts"]:
+                st.code(f"{account['username']}：{account['initial_password']}")
             saved = store.local_admin("list")
     teachers = saved["teachers"]
     if not teachers:
@@ -59,17 +61,17 @@ def local_teachers(store):
         return
     st.dataframe([{
         "教師帳號": row["username"], "授權班級": "、".join(row["classes"]),
-        "狀態": ("已啟用" if not row["needs_activation"] else "待首次啟用") if row["enabled"] else "停用",
+        "狀態": ("可登入" if not row["needs_activation"] else "可登入（首次改密碼）") if row["enabled"] else "停用",
     } for row in teachers], hide_index=True)
     selected = st.selectbox("教師帳號管理", [row["username"] for row in teachers])
-    with st.form("local_teacher_activation"):
-        confirmed = st.checkbox("確認啟用／重設初始密碼（既有工作階段失效）")
-        if st.form_submit_button("產生一次性啟用碼"):
+    with st.form("local_teacher_reset"):
+        confirmed = st.checkbox("確認重設密碼（既有登入將失效，停用帳號將恢復使用）")
+        if st.form_submit_button("重設初始密碼"):
             if not confirmed:
-                raise ValueError("請確認啟用／重設")
-            result = store.local_admin("prepare_activation", {"username": selected})
-            st.success(f"{selected} 的一次性啟用碼（48小時有效），請私下交給該教師。")
-            st.code(result["activation_code"])
+                raise ValueError("請確認重設密碼")
+            result = store.local_admin("reset_password", {"username": selected})
+            st.success(f"{selected} 的新初始密碼，請私下交給該教師；教師可直接登入。")
+            st.code(result["initial_password"])
     if st.button("停用所選教師帳號"):
         store.local_admin("disable", {"username": selected})
         st.success(f"{selected} 已停用，現有登入已失效。")

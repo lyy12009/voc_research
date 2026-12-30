@@ -7,10 +7,10 @@ from cloud_teacher import TeacherStore
 
 SESSION_KEY = "local_teacher_session"
 AUTH_ERRORS = {
-    "invalid_login": "帳號、密碼或啟用碼不正確，或帳號尚未啟用。",
+    "invalid_login": "帳號或密碼不正確，或帳號已停用。",
     "try_later": "嘗試次數過多，請10分鐘後再試，或聯絡管理者。",
-    "activation_required": "請先完成下方的首次啟用與修改密碼。",
-    "invalid_new_password": "新密碼須至少12字元，含英文字母與數字，且不得與帳號或初始密碼相同。",
+    "password_change_required": "首次登入請自行設定新密碼。",
+    "invalid_new_password": "新密碼須至少12字元，含英文字母與數字，且不得與帳號或目前密碼相同。",
 }
 
 
@@ -44,8 +44,35 @@ class LocalTeacherStore:
 
 
 def login(settings):
-    """Login and activation are separate; the initial password cannot open the teacher UI."""
+    """Authenticate directly; temporary passwords require self-service change, no activation code."""
     st.subheader("教師帳號登入")
+    change_user = st.session_state.get("local_teacher_change_user")
+    if change_user:
+        st.info("首次登入或密碼已重設，請自行設定新密碼。不需要向管理員索取啟用碼。")
+        with st.form("local_teacher_change", clear_on_submit=True):
+            st.caption(f"教師帳號：{change_user}")
+            current = st.text_input("目前密碼", type="password")
+            new = st.text_input("新密碼（至少12字元，含字母及數字）", type="password")
+            confirm = st.text_input("再次輸入新密碼", type="password")
+            if st.form_submit_button("修改密碼並登入"):
+                if new != confirm:
+                    st.error("兩次新密碼不同。")
+                else:
+                    try:
+                        result = auth(settings, change_user, "change_password", {
+                            "password": current, "new_password": new})
+                        if result.get("ok") and result.get("token"):
+                            st.session_state.pop("local_teacher_change_user", None)
+                            st.session_state[SESSION_KEY] = result["token"]
+                            st.rerun()
+                        st.error(AUTH_ERRORS.get(result.get("error"), "修改密碼未確認，請重試。"))
+                    except (RuntimeError, PermissionError) as error:
+                        st.error(str(error))
+        if st.button("返回登入"):
+            st.session_state.pop("local_teacher_change_user", None)
+            st.rerun()
+        return
+
     with st.form("local_teacher_login", clear_on_submit=True):
         username = st.text_input("教師帳號")
         password = st.text_input("教師密碼", type="password")
@@ -55,30 +82,12 @@ def login(settings):
                 if result.get("ok") and result.get("token"):
                     st.session_state[SESSION_KEY] = result["token"]
                     st.rerun()
+                if result.get("error") == "password_change_required":
+                    st.session_state["local_teacher_change_user"] = username.strip().lower()
+                    st.rerun()
                 st.error(AUTH_ERRORS.get(result.get("error"), "登入未確認，請重試。"))
             except (RuntimeError, PermissionError) as error:
                 st.error(str(error))
-    with st.expander("首次啟用／管理者重設後"):
-        st.caption("向管理者取得一次性啟用碼（48小時有效）。初始密碼為帳號本身，啟用時必須設定新密碼。")
-        with st.form("local_teacher_activate", clear_on_submit=True):
-            user = st.text_input("啟用帳號")
-            initial = st.text_input("初始密碼", type="password")
-            code = st.text_input("一次性啟用碼", type="password")
-            new = st.text_input("新密碼（至少12字元，含字母及數字）", type="password")
-            confirm = st.text_input("再次輸入新密碼", type="password")
-            if st.form_submit_button("啟用並修改密碼"):
-                if new != confirm:
-                    st.error("兩次新密碼不同。")
-                else:
-                    try:
-                        result = auth(settings, user, "activate", {
-                            "password": initial, "activation_code": code, "new_password": new})
-                        if result.get("activated"):
-                            st.success("已啟用。請在上方使用新密碼登入。")
-                        else:
-                            st.error(AUTH_ERRORS.get(result.get("error"), "啟用未確認，請重試。"))
-                    except (RuntimeError, PermissionError) as error:
-                        st.error(str(error))
 
 
 def logout(store):

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { fixture, teacher, words } from './fixture.mjs';
-let db, token, activation;
+let db, token, initial;
 const iss='https://accounts.google.com', admin='11111111111', other='22222222222';
 const sql=(q,params)=>db.query(q,params).then(r=>r.rows[0].r);
 const accounts=(op,packet={},sub=admin)=>sql('select vocab_teacher.manage_accounts($1,$2,$3,$4) r',[iss,sub,op,packet]);
@@ -29,29 +29,32 @@ before(async()=>{
  }
 });
 after(async()=>{await db?.close()});
-test('admin creates four disabled accounts with only owned classes; atomic duplicate rejection',async()=>{
+test('admin creates directly usable accounts with private initial passwords and only owned classes',async()=>{
  assert.deepEqual((await manage('list')).classes,['A','C','Q']);
  await assert.rejects(manage('create',{usernames:['teacher05'],classes:['outside']}),/invalid_teacher_class/);
- assert.equal(await manage('create',{usernames:['teacher01','teacher02','teacher03','teacher04'],classes:['Q','A']}),4);
+ const created=await manage('create',{usernames:['teacher01','teacher02','teacher03','teacher04'],classes:['Q','A']});
+ assert.equal(created.created,4);
+ initial=Object.fromEntries(created.accounts.map(a=>[a.username,a.initial_password]));
+ assert.equal(new Set(Object.values(initial)).size,4);
+ for(const p of Object.values(initial)) assert.match(p,/^Vt9-[0-9a-f]{24}$/);
  await assert.rejects(manage('create',{usernames:['teacher05','teacher01'],classes:['Q']}),/teacher_account_exists/);
  const t=(await manage('list')).teachers;
  assert.equal(t.length,4);
- for(const row of t){assert.equal(row.enabled,false);assert.equal(row.needs_activation,true);assert.deepEqual(row.classes,['A','Q'])}
+ for(const row of t){assert.equal(row.enabled,true);assert.equal(row.needs_activation,true);assert.deepEqual(row.classes,['A','Q']);assert.equal(row.initial_password,undefined)}
  assert.equal((await manage('list',{},other)).teachers.length,0);
- await assert.rejects(manage('prepare_activation',{username:'teacher01'},other),/teacher_denied/);
+ await assert.rejects(manage('reset_password',{username:'teacher01'},other),/teacher_denied/);
  assert.equal((await auth('login',{password:'teacher01'})).ok,false);
 });
-test('requires separate activation code and new password, invalidates old password',async()=>{
- activation=(await manage('prepare_activation',{username:'teacher01'})).activation_code;
- assert.match(activation,/^[0-9a-f]{32}$/);
- assert.equal((await auth('login',{password:'teacher01'})).error,'activation_required');
- assert.equal((await auth('activate',{password:'teacher01',activation_code:'0'.repeat(32),new_password:pw})).ok,false);
- assert.equal((await auth('activate',{password:'teacher01',activation_code:activation,new_password:'short'})).error,'invalid_new_password');
- assert.equal((await auth('activate',{password:'teacher01',activation_code:activation,new_password:pw})).activated,true);
- assert.equal((await auth('activate',{password:'teacher01',activation_code:activation,new_password:pw})).ok,false);
- assert.equal((await auth('login',{password:'teacher01'})).ok,false);
- token=(await auth('login',{password:pw})).token;
+test('temporary password prompts self-service change without codes; no teacher access before change',async()=>{
+ const pending=await auth('login',{password:initial.teacher01});
+ assert.equal(pending.error,'password_change_required');
+ assert.equal(pending.token,undefined);
+ assert.equal((await auth('change_password',{password:'wronginitial',new_password:pw})).ok,false);
+ assert.equal((await auth('change_password',{password:initial.teacher01,new_password:'short'})).error,'invalid_new_password');
+ assert.equal((await auth('activate',{password:initial.teacher01,new_password:pw})).ok,false);
+ token=(await auth('change_password',{password:initial.teacher01,new_password:pw})).token;
  assert.match(token,/^[0-9a-f]{64}$/);
+ assert.equal((await auth('login',{password:initial.teacher01})).ok,false);
  assert.deepEqual(await request('authorize'),{username:'teacher01',classes:['A','Q']});
  await assert.rejects(request('authorize',{},'0'.repeat(64)),/teacher_denied/);
 });
@@ -91,10 +94,17 @@ test('anonymous cannot call teacher RPCs; administrator disable revokes sessions
  await assert.rejects(request('authorize'),/teacher_denied/);
  assert.equal((await auth('login',{password:pw})).ok,false);
 });
-test('rate limit and expiration protect activation',async()=>{
- const act=(await manage('prepare_activation',{username:'teacher02'})).activation_code;
+test('rate limit protects first-login change; reset revokes sessions and gives private temporary password',async()=>{
  for(let i=0;i<5;i++) assert.equal((await auth('login',{password:'badpassword'},'teacher02')).ok,false);
- assert.equal((await auth('login',{password:'teacher02'},'teacher02')).error,'try_later');
- await db.query("update vocab_teacher.local_teacher_credentials set blocked_until=now()-interval '1 second', activation_expires=now()-interval '1 second' where username='teacher02'");
- assert.equal((await auth('activate',{password:'teacher02',activation_code:act,new_password:pw},'teacher02')).ok,false);
+ assert.equal((await auth('login',{password:initial.teacher02},'teacher02')).error,'try_later');
+ await db.query("update vocab_teacher.local_teacher_credentials set blocked_until=now()-interval '1 second' where username='teacher02'");
+ const oldToken=(await auth('change_password',{password:initial.teacher02,new_password:pw},'teacher02')).token;
+ assert.match(oldToken,/^[0-9a-f]{64}$/);
+ const reset=await manage('reset_password',{username:'teacher02'});
+ assert.notEqual(reset.initial_password,initial.teacher02);
+ await assert.rejects(request('authorize',{},oldToken),/teacher_denied/);
+ assert.equal((await auth('login',{password:pw},'teacher02')).ok,false);
+ assert.equal((await auth('login',{password:reset.initial_password},'teacher02')).error,'password_change_required');
+ const newToken=(await auth('change_password',{password:reset.initial_password,new_password:'SyntheticOtherPass13'},'teacher02')).token;
+ assert.match(newToken,/^[0-9a-f]{64}$/);
 });

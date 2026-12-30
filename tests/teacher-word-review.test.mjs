@@ -43,10 +43,9 @@ before(async()=>{
   for(const sid of ['q-new','c-new','other-new','other-private']) await answer(sid,1,'W1','context_cloze',true,false);
   await answer('one-new',5,'NOT_A_WORD','context_cloze',true,false);
   await db.query("insert into vocab_private.events(event_id,session_id,correct_server,payload) values('flip-1','one-new',null,$1)",[{action:'card_flip',wordId:'W3'}]);
-  await manage('create',{usernames:[username],classes:['A','Q']});
-  const a=await manage('prepare_activation',{username});
+  const a=await manage('create',{usernames:[username],classes:['A','Q']});
   const p='SyntheticTeacher12';
-  assert.equal((await auth('activate',{password:username,activation_code:a.activation_code,new_password:p})).ok,true);
+  assert.equal((await auth('change_password',{password:a.accounts[0].initial_password,new_password:p})).ok,true);
   token=(await auth('login',{password:p})).token;
 });
 after(async()=>{await db?.close()});
